@@ -1,18 +1,39 @@
 import React, { useState } from 'react';
-import { Routes, Route, Link } from 'react-router-dom';
+import { Routes, Route, Navigate } from 'react-router-dom';
 import Hello from './Hello';
+import DeveloperHub from './components/DeveloperHub';
+import PaymentMethodPage from './components/PaymentMethodPage';
+import './styles/app.css';
 
 // כתובת השרת — React מדבר עם השרת דרך כתובת זו
 const SERVER_URL = 'http://localhost:8000';
+const AUTH_STORAGE_KEY = 'car_hybrent_session';
+
+function readStoredSession() {
+  try {
+    const raw = sessionStorage.getItem(AUTH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && parsed.email && parsed.token) {
+      return parsed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 function App() {
+  const initialSession = readStoredSession();
+
   // משתני state — כמו משתנים גלובליים שגורמים לדף להתרענן כשמשתנים
   const [mode, setMode] = useState('login');      // 'login' או 'register'
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [message, setMessage] = useState('');
   const [isError, setIsError] = useState(false);
-  const [loggedInUser, setLoggedInUser] = useState(null);
+  const [loggedInUser, setLoggedInUser] = useState(initialSession ? initialSession.email : null);
+  const [authToken, setAuthToken] = useState(initialSession ? initialSession.token : null);
 
   // פונקציה לשליחת בקשה לשרת
   const handleSubmit = async () => {
@@ -38,6 +59,13 @@ function App() {
         setIsError(false);
         if (mode === 'login') {
           setLoggedInUser(email);
+          setAuthToken(data.access_token || null);
+          if (data.access_token) {
+            sessionStorage.setItem(
+              AUTH_STORAGE_KEY,
+              JSON.stringify({ email, token: data.access_token })
+            );
+          }
         }
       } else {
         setMessage(data.detail || 'אירעה שגיאה');
@@ -49,29 +77,23 @@ function App() {
     }
   };
 
-  // מסך ברוך הבא — למשתמש מחובר
-  const welcomePage = (
-    <div style={styles.container}>
-      <div style={styles.card}>
-        <h1 style={styles.title}>✅ ברוך הבא!</h1>
-        <p style={{ textAlign: 'center', color: '#555' }}>{loggedInUser}</p>
-        <Link to="/hello" style={{ textAlign: 'center', color: '#4f46e5' }}>
-          לדף hello
-        </Link>
-        <button
-          style={styles.button}
-          onClick={() => { setLoggedInUser(null); setEmail(''); setPassword(''); setMessage(''); }}
-        >
-          התנתק
-        </button>
-      </div>
-    </div>
-  );
+  const handleLogout = () => {
+    sessionStorage.removeItem(AUTH_STORAGE_KEY);
+    setLoggedInUser(null);
+    setAuthToken(null);
+    setEmail('');
+    setPassword('');
+    setMessage('');
+    setIsError(false);
+  };
 
   // מסך כניסה / הרשמה
   const loginPage = (
     <div style={styles.container}>
       <div style={styles.card}>
+        <p style={{ textAlign: 'center', margin: 0, color: '#0369a1', fontWeight: 700, fontSize: '0.95rem' }}>
+          Car-HybRent
+        </p>
         <h1 style={styles.title}>
           {mode === 'login' ? '🔐 כניסה' : '📝 הרשמה'}
         </h1>
@@ -115,14 +137,38 @@ function App() {
     </div>
   );
 
-  // הדפים של האפליקציה — כל כתובת מציגה רכיב אחר
+  // הדפים של האפליקציה — כל כתובת מציגה רכיב אחר, ומסכים מאומתים מוגנים בהתחברות
   return (
     <Routes>
-      <Route path="/" element={loggedInUser ? welcomePage : loginPage} />
+      <Route
+        path="/"
+        element={
+          loggedInUser && authToken ? (
+            <DeveloperHub userEmail={loggedInUser} onLogout={handleLogout} />
+          ) : (
+            loginPage
+          )
+        }
+      />
+      <Route
+        path="/payment-methods"
+        element={
+          loggedInUser && authToken ? (
+            <PaymentMethodPage
+              userEmail={loggedInUser}
+              authToken={authToken}
+              onLogout={handleLogout}
+            />
+          ) : (
+            <Navigate to="/" replace />
+          )
+        }
+      />
       <Route
         path="/hello"
         element={<Hello user={loggedInUser} serverUrl={SERVER_URL} styles={styles} />}
       />
+      <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );
 }

@@ -128,11 +128,12 @@ CREATE TABLE users (
 copy .env.example .env
 ```
 
-ומלאו בו את הערכים משלב 1:
+ומלאו בו את הערכים משלב 1 וכן מפתח סודי אקראי ל-`AUTH_SECRET` (למשל באמצעות `python -c "import secrets; print(secrets.token_urlsafe(32))"`):
 
 ```
 SUPABASE_URL=https://YOUR_PROJECT_ID.supabase.co
 SUPABASE_KEY=YOUR_SERVICE_ROLE_KEY
+AUTH_SECRET=YOUR_RANDOM_AUTH_SECRET
 ```
 
 ## שלב 4 — הרצה ובדיקה
