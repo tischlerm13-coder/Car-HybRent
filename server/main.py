@@ -1,10 +1,14 @@
 import os
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from supabase import create_client, Client
 from dotenv import load_dotenv
 import bcrypt
+
+from auth import build_current_user_dependency, create_access_token
+from rate_limiter import SlidingWindowRateLimiter, rate_limit_dependency
+from routes.payment_methods import create_payment_methods_router
 
 # טעינת משתני הסביבה מקובץ .env
 load_dotenv()
@@ -25,6 +29,13 @@ app.add_middleware(
 supabase_url = os.getenv("SUPABASE_URL")
 supabase_key = os.getenv("SUPABASE_KEY")
 supabase: Client = create_client(supabase_url, supabase_key)
+get_current_user = build_current_user_dependency(supabase)
+
+# הגבלת קצב ניסיונות התחברות והרשמה למניעת ניסיונות אוטומטיים (Brute Force)
+login_rate_limiter = SlidingWindowRateLimiter(max_requests=10, window_seconds=60)
+register_rate_limiter = SlidingWindowRateLimiter(max_requests=5, window_seconds=60)
+enforce_login_rate_limit = rate_limit_dependency(login_rate_limiter, "login")
+enforce_register_rate_limit = rate_limit_dependency(register_rate_limiter, "register")
 
 
 # הגדרת מבנה הנתונים שמגיע מהלקוח
@@ -34,7 +45,7 @@ class UserCredentials(BaseModel):
 
 
 # --- נקודת קצה: הרשמה ---
-@app.post("/api/register")
+@app.post("/api/register", dependencies=[Depends(enforce_register_rate_limit)])
 def register(credentials: UserCredentials):
     email = credentials.email
     password = credentials.password
@@ -57,7 +68,7 @@ def register(credentials: UserCredentials):
 
 
 # --- נקודת קצה: כניסה ---
-@app.post("/api/login")
+@app.post("/api/login", dependencies=[Depends(enforce_login_rate_limit)])
 def login(credentials: UserCredentials):
     email = credentials.email
     password = credentials.password
@@ -79,7 +90,21 @@ def login(credentials: UserCredentials):
     if not password_matches:
         raise HTTPException(status_code=401, detail="מייל או סיסמה שגויים")
 
-    return {"message": f"ברוך הבא, {email}!", "user_id": user["id"]}
+    access_token = create_access_token(user["id"], user["email"])
+    return {
+        "message": f"ברוך הבא, {email}!",
+        "user_id": user["id"],
+        "access_token": access_token,
+        "token_type": "bearer",
+    }
+
+
+@app.get("/api/me")
+def get_me(current_user: dict = Depends(get_current_user)):
+    return {"id": current_user["id"], "email": current_user["email"]}
+
+
+app.include_router(create_payment_methods_router(supabase, get_current_user))
 
 
 # נקודת קצה לבדיקה שהשרת עובד
