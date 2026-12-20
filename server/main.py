@@ -8,6 +8,7 @@ import bcrypt
 
 from auth import build_current_user_dependency, create_access_token
 from rate_limiter import SlidingWindowRateLimiter, rate_limit_dependency
+from routes.driver_licenses import create_driver_licenses_router
 from routes.payment_methods import create_payment_methods_router
 
 # טעינת משתני הסביבה מקובץ .env
@@ -105,6 +106,7 @@ def get_me(current_user: dict = Depends(get_current_user)):
 
 
 app.include_router(create_payment_methods_router(supabase, get_current_user))
+app.include_router(create_driver_licenses_router(supabase, get_current_user))
 
 
 # נקודת קצה לבדיקה שהשרת עובד
