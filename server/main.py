@@ -1,7 +1,12 @@
 import os
+import re
+from typing import Dict, Tuple
+
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from fastapi.responses import JSONResponse
+from postgrest.exceptions import APIError
+from pydantic import BaseModel, ConfigDict
 from supabase import create_client, Client
 from dotenv import load_dotenv
 import bcrypt
@@ -9,6 +14,15 @@ import bcrypt
 from auth import build_current_user_dependency, create_access_token
 from rate_limiter import SlidingWindowRateLimiter, rate_limit_dependency
 from routes.payment_methods import create_payment_methods_router
+
+MIN_USERNAME_LENGTH = 3
+MAX_USERNAME_LENGTH = 30
+MIN_PASSWORD_LENGTH = 8
+MAX_PASSWORD_BYTES = 72
+MAX_EMAIL_LENGTH = 255
+
+USERNAME_REGEX = re.compile(r"^[\u05D0-\u05EAa-zA-Z0-9_-]+$")
+EMAIL_REGEX = re.compile(r"^[A-Za-z0-9._+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 
 # טעינת משתני הסביבה מקובץ .env
 load_dotenv()
@@ -39,51 +53,217 @@ enforce_register_rate_limit = rate_limit_dependency(register_rate_limiter, "regi
 
 
 # הגדרת מבנה הנתונים שמגיע מהלקוח
-class UserCredentials(BaseModel):
-    email: str
-    password: str
+class UserLogin(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = ""
+    password: str = ""
+
+
+class UserRegister(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = ""
+    email: str = ""
+    password: str = ""
+    confirm_password: str = ""
+
+
+def _is_valid_email(email: str) -> bool:
+    if not email or len(email) > MAX_EMAIL_LENGTH or not EMAIL_REGEX.fullmatch(email):
+        return False
+    local_part, domain = email.split("@", 1)
+    if local_part.startswith(".") or local_part.endswith(".") or ".." in local_part:
+        return False
+    if domain.startswith(".") or domain.endswith(".") or ".." in domain:
+        return False
+    if any(label.startswith("-") or label.endswith("-") for label in domain.split(".")):
+        return False
+    return True
+
+
+def _validate_registration(payload: UserRegister) -> Tuple[str, str, str, Dict[str, str]]:
+    """מאמת את שדות ההרשמה בצד השרת ומחזיר ערכים מנורמלים ושגיאות ממופות לפי שדה."""
+    username = payload.username.strip()
+    email = payload.email.strip().lower()
+    password = payload.password
+    confirm_password = payload.confirm_password
+
+    field_errors: Dict[str, str] = {}
+
+    if not username:
+        field_errors["username"] = "נא להזין שם משתמש"
+    elif len(username) < MIN_USERNAME_LENGTH:
+        field_errors["username"] = f"שם המשתמש חייב להכיל לפחות {MIN_USERNAME_LENGTH} תווים"
+    elif len(username) > MAX_USERNAME_LENGTH:
+        field_errors["username"] = f"שם המשתמש יכול להכיל עד {MAX_USERNAME_LENGTH} תווים"
+    elif not USERNAME_REGEX.fullmatch(username):
+        field_errors["username"] = (
+            "שם המשתמש יכול להכיל אותיות בעברית או באנגלית, ספרות, קו תחתון (_) או מקף (-) בלבד"
+        )
+
+    if not email:
+        field_errors["email"] = "נא להזין כתובת מייל"
+    elif not _is_valid_email(email):
+        field_errors["email"] = "פורמט כתובת המייל אינו תקין"
+
+    if not password or not password.strip():
+        field_errors["password"] = "נא להזין סיסמה"
+    elif len(password) < MIN_PASSWORD_LENGTH:
+        field_errors["password"] = f"הסיסמה חייבת להכיל לפחות {MIN_PASSWORD_LENGTH} תווים"
+    elif len(password.encode("utf-8")) > MAX_PASSWORD_BYTES:
+        field_errors["password"] = "הסיסמה ארוכה מדי (עד 72 תווים)"
+
+    if not confirm_password:
+        field_errors["confirm_password"] = "נא לאמת את הסיסמה"
+    elif confirm_password != password:
+        field_errors["confirm_password"] = "הסיסמאות אינן תואמות"
+
+    return username, email, password, field_errors
+
+
+def _handle_users_supabase_error(exc: APIError) -> JSONResponse:
+    """מתרגם שגיאות Supabase/PostgreSQL להודעות ברורות בעברית (כולל כפילויות ומיגרציה חסרה)."""
+    message = str(exc).lower()
+
+    if "23505" in message or "duplicate key" in message:
+        if "username" in message:
+            detail = "שם המשתמש כבר תפוס, נא לבחור שם אחר"
+            return JSONResponse(
+                status_code=409,
+                content={"detail": detail, "field_errors": {"username": detail}},
+            )
+        if "email" in message:
+            detail = "כתובת המייל כבר רשומה במערכת"
+            return JSONResponse(
+                status_code=409,
+                content={"detail": detail, "field_errors": {"email": detail}},
+            )
+        return JSONResponse(
+            status_code=409,
+            content={"detail": "כתובת המייל או שם המשתמש כבר רשומים במערכת"},
+        )
+
+    if "username" in message and (
+        "42703" in message
+        or "pgrst204" in message
+        or "does not exist" in message
+        or "could not find" in message
+    ):
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": "עמודת username עדיין לא נוצרה בטבלת users ב-Supabase. יש להריץ את הקובץ server/sql/add_username_to_users.sql."
+            },
+        )
+
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "אירעה שגיאה בעבודה מול מסד הנתונים"},
+    )
 
 
 # --- נקודת קצה: הרשמה ---
-@app.post("/api/register", dependencies=[Depends(enforce_register_rate_limit)])
-def register(credentials: UserCredentials):
-    email = credentials.email
-    password = credentials.password
+@app.post("/api/register", status_code=201, dependencies=[Depends(enforce_register_rate_limit)])
+def register(credentials: UserRegister):
+    username, email, password, field_errors = _validate_registration(credentials)
+    if field_errors:
+        return JSONResponse(
+            status_code=422,
+            content={
+                "detail": next(iter(field_errors.values())),
+                "field_errors": field_errors,
+            },
+        )
 
-    # בדיקה אם המשתמש כבר קיים
-    existing = supabase.table("users").select("id").eq("email", email).execute()
-    if existing.data:
-        raise HTTPException(status_code=400, detail="המייל כבר רשום במערכת")
+    try:
+        # בדיקת כפילות מייל ושם משתמש (ללא תלות באותיות גדולות/קטנות ועם אימות התאמה מדויקת)
+        existing_email_res = (
+            supabase.table("users").select("id, email").ilike("email", email).execute()
+        )
+        email_taken = any(
+            (row.get("email") or "").strip().lower() == email
+            for row in (existing_email_res.data or [])
+        )
 
-    # הצפנת הסיסמה לפני השמירה
-    password_hash = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+        existing_username_res = (
+            supabase.table("users").select("id, username").ilike("username", username).execute()
+        )
+        username_taken = any(
+            (row.get("username") or "").strip().lower() == username.lower()
+            for row in (existing_username_res.data or [])
+        )
 
-    # שמירה בבסיס הנתונים
-    supabase.table("users").insert({
-        "email": email,
-        "password_hash": password_hash
-    }).execute()
+        conflict_errors: Dict[str, str] = {}
+        if username_taken:
+            conflict_errors["username"] = "שם המשתמש כבר תפוס, נא לבחור שם אחר"
+        if email_taken:
+            conflict_errors["email"] = "כתובת המייל כבר רשומה במערכת"
 
-    return {"message": "ההרשמה הושלמה בהצלחה!"}
+        if conflict_errors:
+            summary = (
+                "שם המשתמש וכתובת המייל כבר רשומים במערכת"
+                if len(conflict_errors) > 1
+                else next(iter(conflict_errors.values()))
+            )
+            return JSONResponse(
+                status_code=409,
+                content={"detail": summary, "field_errors": conflict_errors},
+            )
+
+        # הצפנת הסיסמה לפני השמירה
+        password_hash = bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+
+        # שמירה בבסיס הנתונים כולל שם המשתמש
+        inserted = supabase.table("users").insert({
+            "username": username,
+            "email": email,
+            "password_hash": password_hash,
+        }).execute()
+    except APIError as exc:
+        return _handle_users_supabase_error(exc)
+
+    created_row = (inserted.data or [{}])[0]
+    return {
+        "message": "ההרשמה הושלמה בהצלחה! כעת ניתן להתחבר.",
+        "user": {
+            "id": created_row.get("id"),
+            "username": created_row.get("username", username),
+            "email": created_row.get("email", email),
+        },
+    }
 
 
 # --- נקודת קצה: כניסה ---
 @app.post("/api/login", dependencies=[Depends(enforce_login_rate_limit)])
-def login(credentials: UserCredentials):
-    email = credentials.email
+def login(credentials: UserLogin):
+    email = credentials.email.strip().lower()
     password = credentials.password
 
-    # חיפוש המשתמש בבסיס הנתונים
-    result = supabase.table("users").select("*").eq("email", email).execute()
+    if not email or not password:
+        raise HTTPException(status_code=400, detail="נא למלא מייל וסיסמה")
 
-    if not result.data:
+    try:
+        # חיפוש המשתמש בבסיס הנתונים ללא תלות באותיות גדולות/קטנות במייל
+        result = supabase.table("users").select("*").ilike("email", email).execute()
+    except APIError as exc:
+        raise HTTPException(status_code=500, detail="אירעה שגיאה בעבודה מול מסד הנתונים") from exc
+
+    matched_users = [
+        row for row in (result.data or []) if (row.get("email") or "").strip().lower() == email
+    ]
+    if not matched_users:
         raise HTTPException(status_code=401, detail="מייל או סיסמה שגויים")
 
-    user = result.data[0]
+    user = matched_users[0]
 
-    # אימות הסיסמה מול הגרסה המוצפנת
+    # אימות הסיסמה מול הגרסה המוצפנת (הגנה מפני חריגת 72 בייטים ב-bcrypt)
+    password_bytes = password.encode("utf-8")
+    if len(password_bytes) > MAX_PASSWORD_BYTES:
+        raise HTTPException(status_code=401, detail="מייל או סיסמה שגויים")
+
     password_matches = bcrypt.checkpw(
-        password.encode("utf-8"),
+        password_bytes,
         user["password_hash"].encode("utf-8")
     )
 
@@ -91,9 +271,12 @@ def login(credentials: UserCredentials):
         raise HTTPException(status_code=401, detail="מייל או סיסמה שגויים")
 
     access_token = create_access_token(user["id"], user["email"])
+    display_name = user.get("username") or user["email"]
     return {
-        "message": f"ברוך הבא, {email}!",
+        "message": f"ברוך הבא, {display_name}!",
         "user_id": user["id"],
+        "email": user["email"],
+        "username": user.get("username"),
         "access_token": access_token,
         "token_type": "bearer",
     }

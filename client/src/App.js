@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import Hello from './Hello';
+import AuthPage from './components/AuthPage';
 import DeveloperHub from './components/DeveloperHub';
 import PaymentMethodPage from './components/PaymentMethodPage';
 import './styles/app.css';
@@ -26,54 +27,17 @@ function readStoredSession() {
 function App() {
   const initialSession = readStoredSession();
 
-  // משתני state — כמו משתנים גלובליים שגורמים לדף להתרענן כשמשתנים
-  const [mode, setMode] = useState('login');      // 'login' או 'register'
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [message, setMessage] = useState('');
-  const [isError, setIsError] = useState(false);
   const [loggedInUser, setLoggedInUser] = useState(initialSession ? initialSession.email : null);
   const [authToken, setAuthToken] = useState(initialSession ? initialSession.token : null);
 
-  // פונקציה לשליחת בקשה לשרת
-  const handleSubmit = async () => {
-    if (!email || !password) {
-      setMessage('נא למלא מייל וסיסמה');
-      setIsError(true);
-      return;
-    }
-
-    const endpoint = mode === 'login' ? '/api/login' : '/api/register';
-
-    try {
-      const response = await fetch(`${SERVER_URL}${endpoint}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password })
-      });
-
-      const data = await response.json();
-
-      if (response.ok) {
-        setMessage(data.message);
-        setIsError(false);
-        if (mode === 'login') {
-          setLoggedInUser(email);
-          setAuthToken(data.access_token || null);
-          if (data.access_token) {
-            sessionStorage.setItem(
-              AUTH_STORAGE_KEY,
-              JSON.stringify({ email, token: data.access_token })
-            );
-          }
-        }
-      } else {
-        setMessage(data.detail || 'אירעה שגיאה');
-        setIsError(true);
-      }
-    } catch (err) {
-      setMessage('לא ניתן להתחבר לשרת');
-      setIsError(true);
+  const handleLoginSuccess = ({ email, token, username }) => {
+    setLoggedInUser(email);
+    setAuthToken(token || null);
+    if (token) {
+      sessionStorage.setItem(
+        AUTH_STORAGE_KEY,
+        JSON.stringify({ email, username: username || null, token })
+      );
     }
   };
 
@@ -81,61 +45,7 @@ function App() {
     sessionStorage.removeItem(AUTH_STORAGE_KEY);
     setLoggedInUser(null);
     setAuthToken(null);
-    setEmail('');
-    setPassword('');
-    setMessage('');
-    setIsError(false);
   };
-
-  // מסך כניסה / הרשמה
-  const loginPage = (
-    <div style={styles.container}>
-      <div style={styles.card}>
-        <p style={{ textAlign: 'center', margin: 0, color: '#0369a1', fontWeight: 700, fontSize: '0.95rem' }}>
-          Car-HybRent
-        </p>
-        <h1 style={styles.title}>
-          {mode === 'login' ? '🔐 כניסה' : '📝 הרשמה'}
-        </h1>
-
-        <input
-          style={styles.input}
-          type="email"
-          placeholder="כתובת מייל"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-        />
-
-        <input
-          style={styles.input}
-          type="password"
-          placeholder="סיסמה"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-        />
-
-        <button style={styles.button} onClick={handleSubmit}>
-          {mode === 'login' ? 'כניסה' : 'הרשמה'}
-        </button>
-
-        {message && (
-          <p style={{ color: isError ? 'red' : 'green', textAlign: 'center', marginTop: 12 }}>
-            {message}
-          </p>
-        )}
-
-        <p style={{ textAlign: 'center', marginTop: 16, color: '#666' }}>
-          {mode === 'login' ? 'אין לך חשבון? ' : 'כבר רשום? '}
-          <span
-            style={{ color: '#4f46e5', cursor: 'pointer', textDecoration: 'underline' }}
-            onClick={() => { setMode(mode === 'login' ? 'register' : 'login'); setMessage(''); }}
-          >
-            {mode === 'login' ? 'הירשם כאן' : 'כנס כאן'}
-          </span>
-        </p>
-      </div>
-    </div>
-  );
 
   // הדפים של האפליקציה — כל כתובת מציגה רכיב אחר, ומסכים מאומתים מוגנים בהתחברות
   return (
@@ -146,7 +56,7 @@ function App() {
           loggedInUser && authToken ? (
             <DeveloperHub userEmail={loggedInUser} onLogout={handleLogout} />
           ) : (
-            loginPage
+            <AuthPage onLoginSuccess={handleLoginSuccess} />
           )
         }
       />
