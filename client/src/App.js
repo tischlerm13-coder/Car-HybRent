@@ -3,6 +3,7 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import Hello from './Hello';
 import DeveloperHub from './components/DeveloperHub';
 import PaymentMethodPage from './components/PaymentMethodPage';
+import VehicleCategoriesPage from './components/VehicleCategoriesPage';
 import './styles/app.css';
 
 // כתובת השרת — React מדבר עם השרת דרך כתובת זו
@@ -155,6 +156,21 @@ function App() {
         element={
           loggedInUser && authToken ? (
             <PaymentMethodPage
+              userEmail={loggedInUser}
+              authToken={authToken}
+              onLogout={handleLogout}
+            />
+          ) : (
+            <Navigate to="/" replace />
+          )
+        }
+      />
+      {/* TODO: להגביל גישה למסך /vehicle-categories לתפקיד מנהל (Admin) כשמערכת התפקידים/RBAC תמומש */}
+      <Route
+        path="/vehicle-categories"
+        element={
+          loggedInUser && authToken ? (
+            <VehicleCategoriesPage
               userEmail={loggedInUser}
               authToken={authToken}
               onLogout={handleLogout}
