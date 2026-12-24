@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import AppHeader from './AppHeader';
+import NotificationCenter from './NotificationCenter';
 
 /**
  * רשימת הפיצ'רים המוצגים במרכז הניווט.
@@ -146,17 +147,21 @@ function FeatureCard({ feature }) {
 /**
  * מרכז ניווט זמני לפיתוח ובדיקות עבור מערכת Car-HybRent.
  */
-function DeveloperHub({ userEmail, onLogout }) {
+function DeveloperHub({ userEmail, authToken, onLogout }) {
   return (
     <div className="app-shell">
       <AppHeader userEmail={userEmail} onLogout={onLogout} />
 
       <main className="page-container">
-        <section className="page-hero">
-          <span className="page-hero__eyebrow">מרכז ניווט זמני לפיתוח</span>
-          <h1 className="page-hero__title">Car-HybRent</h1>
-          <p className="page-hero__subtitle">מרכז השירות האישי</p>
-        </section>
+        <div className="hub-hero-bar">
+          <section className="page-hero" style={{ marginBottom: 0 }}>
+            <span className="page-hero__eyebrow">מרכז ניווט זמני לפיתוח</span>
+            <h1 className="page-hero__title">Car-HybRent</h1>
+            <p className="page-hero__subtitle">מרכז השירות האישי</p>
+          </section>
+
+          <NotificationCenter authToken={authToken} onLogout={onLogout} />
+        </div>
 
         <section className="hub-grid" aria-label="אפשרויות השירות במערכת">
           {HUB_FEATURES.map((feature) => (
