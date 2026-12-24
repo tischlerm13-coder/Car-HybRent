@@ -4,6 +4,7 @@ import Hello from './Hello';
 import DeveloperHub from './components/DeveloperHub';
 import PaymentMethodPage from './components/PaymentMethodPage';
 import VehicleCategoriesPage from './components/VehicleCategoriesPage';
+import DriverLicensePage from './components/DriverLicensePage';
 import './styles/app.css';
 
 // כתובת השרת — React מדבר עם השרת דרך כתובת זו
@@ -171,6 +172,20 @@ function App() {
         element={
           loggedInUser && authToken ? (
             <VehicleCategoriesPage
+              userEmail={loggedInUser}
+              authToken={authToken}
+              onLogout={handleLogout}
+            />
+          ) : (
+            <Navigate to="/" replace />
+          )
+        }
+      />
+      <Route
+        path="/driver-license"
+        element={
+          loggedInUser && authToken ? (
+            <DriverLicensePage
               userEmail={loggedInUser}
               authToken={authToken}
               onLogout={handleLogout}
