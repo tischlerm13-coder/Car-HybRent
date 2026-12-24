@@ -722,6 +722,169 @@ body {
   font-weight: 700;
 }
 
+/* אזור התראות בדף הבית */
+.hub-hero-bar {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 28px;
+}
+
+.notification-wrapper {
+  position: relative;
+}
+
+.notification-trigger {
+  position: relative;
+}
+
+.notification-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background-color: #dc2626;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.notification-panel {
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 0;
+  width: 380px;
+  max-width: calc(100vw - 40px);
+  max-height: 440px;
+  overflow-y: auto;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  padding: 16px;
+  z-index: 30;
+}
+
+.notification-panel__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.notification-panel__title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.notification-panel__close {
+  padding: 4px 8px;
+  font-size: 0.9rem;
+}
+
+.notification-panel__loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 0;
+  font-size: 0.92rem;
+  color: var(--text-secondary);
+}
+
+.notification-panel__empty {
+  margin: 8px 0;
+  text-align: center;
+  font-size: 0.94rem;
+  color: var(--text-muted);
+}
+
+.notification-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.notification-item {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.notification-item--unread {
+  background-color: var(--brand-soft);
+  border-color: #bae6fd;
+}
+
+.notification-item--read {
+  background-color: var(--bg-muted);
+}
+
+.notification-item__top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.notification-item__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.95rem;
+  color: var(--text-primary);
+}
+
+.notification-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background-color: #dc2626;
+  flex-shrink: 0;
+}
+
+.notification-item__date {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.notification-item__message {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.notification-item__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
+.notification-item__cta,
+.notification-item__mark-read {
+  padding: 7px 12px;
+  font-size: 0.85rem;
+}
+
 /* מסך העלאת רישיון נהיגה */
 .alert__body {
   flex: 1;
@@ -979,8 +1142,17 @@ body {
   font-size: 0.84rem;
   color: var(--text-muted);
 }
-
 @media (max-width: 700px) {
+  .notification-wrapper {
+    width: 100%;
+  }
+
+  .notification-panel {
+    position: static;
+    width: 100%;
+    max-width: 100%;
+    margin-top: 10px;
+  }
   .hub-grid,
   .form-grid,
   .license-options,

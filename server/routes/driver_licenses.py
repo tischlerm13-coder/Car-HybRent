@@ -10,6 +10,7 @@ from services.driver_license_service import (
     get_jerusalem_today,
     resolve_scenario_expiry_date,
 )
+from services.eligibility_service import sync_rental_eligibility
 
 
 def _handle_supabase_error(exc: APIError) -> HTTPException:
@@ -66,6 +67,8 @@ def create_driver_licenses_router(supabase: Client, get_current_user) -> APIRout
             }
             created = supabase.table("driver_licenses").insert(insert_data).execute()
             saved_row = created.data[0]
+            # הערכת זכאות והפקת התראה מנותקות מהנתיב עצמו, ואינן מכשילות את בדיקת הרישיון במקרה של תקלת התראות
+            sync_rental_eligibility(supabase, current_user["id"])
             return {
                 "verification_id": saved_row["id"],
                 "scenario": saved_row["scenario"],

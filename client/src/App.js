@@ -6,6 +6,7 @@ import PaymentMethodPage from './components/PaymentMethodPage';
 import VehicleCategoriesPage from './components/VehicleCategoriesPage';
 import DriverLicensePage from './components/DriverLicensePage';
 import DriverLicenseUploadPage from './components/DriverLicenseUploadPage';
+import BookingPlaceholderPage from './components/BookingPlaceholderPage';
 import './styles/app.css';
 
 // כתובת השרת — React מדבר עם השרת דרך כתובת זו
@@ -147,7 +148,11 @@ function App() {
         path="/"
         element={
           loggedInUser && authToken ? (
-            <DeveloperHub userEmail={loggedInUser} onLogout={handleLogout} />
+            <DeveloperHub
+              userEmail={loggedInUser}
+              authToken={authToken}
+              onLogout={handleLogout}
+            />
           ) : (
             loginPage
           )
@@ -203,6 +208,19 @@ function App() {
             <DriverLicenseUploadPage
               userEmail={loggedInUser}
               authToken={authToken}
+              onLogout={handleLogout}
+            />
+          ) : (
+            <Navigate to="/" replace />
+          )
+        }
+      />
+      <Route
+        path="/book-car"
+        element={
+          loggedInUser && authToken ? (
+            <BookingPlaceholderPage
+              userEmail={loggedInUser}
               onLogout={handleLogout}
             />
           ) : (

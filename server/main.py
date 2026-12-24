@@ -10,6 +10,7 @@ from auth import build_current_user_dependency, create_access_token
 from rate_limiter import SlidingWindowRateLimiter, rate_limit_dependency
 from routes.driver_license_uploads import create_driver_license_uploads_router
 from routes.driver_licenses import create_driver_licenses_router
+from routes.notifications import create_notifications_router
 from routes.payment_methods import create_payment_methods_router
 from routes.vehicle_categories import create_vehicle_categories_router
 
@@ -110,6 +111,7 @@ def get_me(current_user: dict = Depends(get_current_user)):
 app.include_router(create_payment_methods_router(supabase, get_current_user))
 app.include_router(create_driver_licenses_router(supabase, get_current_user))
 app.include_router(create_driver_license_uploads_router(get_current_user))
+app.include_router(create_notifications_router(supabase, get_current_user))
 app.include_router(create_vehicle_categories_router(supabase, get_current_user))
 
 
