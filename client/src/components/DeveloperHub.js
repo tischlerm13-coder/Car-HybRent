@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import AppHeader from './AppHeader';
+import NotificationCenter from './NotificationCenter';
 
 /**
  * רשימת הפיצ'רים המוצגים במרכז הניווט.
@@ -17,6 +18,52 @@ const HUB_FEATURES = [
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <rect x="2" y="5" width="20" height="14" rx="2" />
         <line x1="2" y1="10" x2="22" y2="10" />
+      </svg>
+    ),
+  },
+  // TODO: להגביל הצגה/גישה לכרטיסיית ניהול התעריפים לתפקיד מנהל (Admin) כשמערכת RBAC תמומש
+  {
+    id: 'vehicle-categories',
+    title: 'ניהול קטגוריות ותעריפים',
+    description: 'צפייה, הוספה, עדכון ומחיקה של קטגוריות רכב ותעריפי בסיס.',
+    route: '/vehicle-categories',
+    status: 'active',
+    icon: (
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <line x1="12" y1="1" x2="12" y2="23" />
+        <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
+      </svg>
+    ),
+  },
+  {
+    id: 'driver-license',
+    title: 'בדיקת רישיון נהיגה',
+    description: 'בדיקת תוקף תאריך רישיון הנהיגה לפני המשך תהליך הזמנת רכב.',
+    route: '/driver-license',
+    status: 'active',
+    icon: (
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="2" y="4" width="20" height="16" rx="2" />
+        <circle cx="8" cy="11" r="2" />
+        <path d="M5.5 16a3.5 3.5 0 0 1 5 0" />
+        <line x1="14" y1="10" x2="19" y2="10" />
+        <line x1="14" y1="14" x2="18" y2="14" />
+      </svg>
+    ),
+  },
+  {
+    id: 'driver-license-upload',
+    title: 'העלאת רישיון נהיגה',
+    description: 'העלאת צילום או PDF של רישיון הנהיגה, צפייה בסטטוס האימות והחלפת הקובץ בעת הצורך.',
+    route: '/driver-license-upload',
+    status: 'active',
+    icon: (
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <circle cx="9" cy="10" r="2" />
+        <path d="M6.5 16a3 3 0 0 1 5 0" />
+        <line x1="14" y1="9" x2="18" y2="9" />
+        <line x1="14" y1="13" x2="18" y2="13" />
       </svg>
     ),
   },
@@ -116,17 +163,21 @@ function FeatureCard({ feature }) {
 /**
  * מרכז ניווט זמני לפיתוח ובדיקות עבור מערכת Car-HybRent.
  */
-function DeveloperHub({ userEmail, onLogout }) {
+function DeveloperHub({ userEmail, authToken, onLogout }) {
   return (
     <div className="app-shell">
       <AppHeader userEmail={userEmail} onLogout={onLogout} />
 
       <main className="page-container">
-        <section className="page-hero">
-          <span className="page-hero__eyebrow">מרכז ניווט זמני לפיתוח</span>
-          <h1 className="page-hero__title">Car-HybRent</h1>
-          <p className="page-hero__subtitle">מרכז השירות האישי</p>
-        </section>
+        <div className="hub-hero-bar">
+          <section className="page-hero" style={{ marginBottom: 0 }}>
+            <span className="page-hero__eyebrow">מרכז ניווט זמני לפיתוח</span>
+            <h1 className="page-hero__title">Car-HybRent</h1>
+            <p className="page-hero__subtitle">מרכז השירות האישי</p>
+          </section>
+
+          <NotificationCenter authToken={authToken} onLogout={onLogout} />
+        </div>
 
         <section className="hub-grid" aria-label="אפשרויות השירות במערכת">
           {HUB_FEATURES.map((feature) => (

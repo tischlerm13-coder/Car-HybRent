@@ -1,0 +1,193 @@
+/* עיצוב מסך ניהול קטגוריות רכב ותעריפי בסיס — תואם למערכת העיצוב ב-app.css */
+
+.categories-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.categories-toolbar__title {
+  margin: 0;
+}
+
+.categories-count {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background-color: var(--bg-muted);
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  padding: 4px 12px;
+}
+
+.categories-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+.categories-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 680px;
+  background-color: var(--bg-surface);
+}
+
+.categories-table th,
+.categories-table td {
+  padding: 13px 16px;
+  text-align: right;
+  border-bottom: 1px solid var(--border-color);
+  vertical-align: middle;
+}
+
+.categories-table thead th {
+  background-color: var(--bg-muted);
+  color: var(--text-secondary);
+  font-size: 0.86rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.categories-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.categories-table tbody tr:hover {
+  background-color: #f8fafc;
+}
+
+.categories-table__row--editing {
+  background-color: var(--brand-soft);
+}
+
+.categories-table__name {
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.categories-feedback-alert {
+  scroll-margin-top: 88px;
+}
+
+.categories-form-card {
+  scroll-margin-top: 88px;
+}
+
+.categories-form-error {
+  margin-bottom: 0;
+  scroll-margin-top: 88px;
+}
+
+.categories-table__rate {
+  direction: ltr;
+  unicode-bidi: isolate;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.categories-table__actions-col {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.categories-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.categories-confirm-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 10px;
+  background-color: var(--error-bg);
+  border: 1px solid var(--error-border);
+}
+
+.categories-confirm-box__text {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: var(--error-text);
+  white-space: nowrap;
+}
+
+.btn-sm {
+  padding: 6px 12px;
+  font-size: 0.85rem;
+  border-radius: 8px;
+}
+
+.btn-danger {
+  background-color: #b91c1c;
+  color: #ffffff;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background-color: #991b1b;
+}
+
+.categories-form-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.categories-form-header .surface-card__title {
+  margin: 0;
+}
+
+.categories-form-hint {
+  margin: 0 0 4px;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+}
+
+.categories-input--error {
+  border-color: #dc2626;
+}
+
+.categories-input--error:focus {
+  border-color: #dc2626;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.15);
+}
+
+.categories-rate-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.categories-rate-wrapper .form-field__input {
+  width: 100%;
+  padding-right: 34px;
+}
+
+.categories-rate-currency {
+  position: absolute;
+  right: 12px;
+  color: var(--text-muted);
+  font-weight: 700;
+  font-size: 0.95rem;
+  pointer-events: none;
+}
+
+@media (max-width: 700px) {
+  .categories-table th,
+  .categories-table td {
+    padding: 10px 12px;
+  }
+}
