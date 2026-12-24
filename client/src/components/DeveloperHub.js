@@ -20,11 +20,41 @@ const HUB_FEATURES = [
       </svg>
     ),
   },
+  // TODO: להגביל הצגה/גישה לכרטיסיית ניהול התעריפים לתפקיד מנהל (Admin) כשמערכת RBAC תמומש
+  {
+    id: 'vehicle-categories',
+    title: 'ניהול קטגוריות ותעריפים',
+    description: 'צפייה, הוספה, עדכון ומחיקה של קטגוריות רכב ותעריפי בסיס.',
+    route: '/vehicle-categories',
+    status: 'active',
+    icon: (
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <line x1="12" y1="1" x2="12" y2="23" />
+        <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6" />
+      </svg>
+    ),
+  },
+  {
+    id: 'driver-license',
+    title: 'בדיקת רישיון נהיגה',
+    description: 'בדיקת תוקף תאריך רישיון הנהיגה לפני המשך תהליך הזמנת רכב.',
+    route: '/driver-license',
+    status: 'active',
+    icon: (
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="2" y="4" width="20" height="16" rx="2" />
+        <circle cx="8" cy="11" r="2" />
+        <path d="M5.5 16a3.5 3.5 0 0 1 5 0" />
+        <line x1="14" y1="10" x2="19" y2="10" />
+        <line x1="14" y1="14" x2="18" y2="14" />
+      </svg>
+    ),
+  },
   {
     id: 'driver-license-upload',
     title: 'העלאת רישיון נהיגה',
     description: 'העלאת צילום או PDF של רישיון הנהיגה, צפייה בסטטוס האימות והחלפת הקובץ בעת הצורך.',
-    route: '/driver-license',
+    route: '/driver-license-upload',
     status: 'active',
     icon: (
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

@@ -432,6 +432,12 @@ body {
   color: #075985;
 }
 
+.alert--warning {
+  background-color: var(--dev-bg);
+  border-color: var(--dev-border);
+  color: var(--dev-text);
+}
+
 /* טופס עדכון כרטיס */
 .payment-form {
   display: flex;
@@ -644,6 +650,76 @@ body {
   font-size: 0.92rem;
   color: var(--text-primary);
   cursor: pointer;
+}
+
+/* מסך בדיקת רישיון נהיגה */
+.license-options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.license-option {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-muted);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.license-option__title {
+  margin: 0 0 6px;
+  font-size: 1.02rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.license-option__desc {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.license-loading {
+  margin-top: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.94rem;
+  color: var(--text-secondary);
+}
+
+.license-result-meta {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.license-result-meta__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background-color: var(--bg-muted);
+  border: 1px solid var(--border-color);
+  font-size: 0.92rem;
+}
+
+.license-result-meta__row dt {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.license-result-meta__row dd {
+  margin: 0;
+  color: var(--text-primary);
+  font-weight: 700;
 }
 
 /* מסך העלאת רישיון נהיגה */
@@ -907,6 +983,7 @@ body {
 @media (max-width: 700px) {
   .hub-grid,
   .form-grid,
+  .license-options,
   .license-meta-grid {
     grid-template-columns: 1fr;
   }

@@ -3,6 +3,8 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import Hello from './Hello';
 import DeveloperHub from './components/DeveloperHub';
 import PaymentMethodPage from './components/PaymentMethodPage';
+import VehicleCategoriesPage from './components/VehicleCategoriesPage';
+import DriverLicensePage from './components/DriverLicensePage';
 import DriverLicenseUploadPage from './components/DriverLicenseUploadPage';
 import './styles/app.css';
 
@@ -165,8 +167,37 @@ function App() {
           )
         }
       />
+      {/* TODO: להגביל גישה למסך /vehicle-categories לתפקיד מנהל (Admin) כשמערכת התפקידים/RBAC תמומש */}
+      <Route
+        path="/vehicle-categories"
+        element={
+          loggedInUser && authToken ? (
+            <VehicleCategoriesPage
+              userEmail={loggedInUser}
+              authToken={authToken}
+              onLogout={handleLogout}
+            />
+          ) : (
+            <Navigate to="/" replace />
+          )
+        }
+      />
       <Route
         path="/driver-license"
+        element={
+          loggedInUser && authToken ? (
+            <DriverLicensePage
+              userEmail={loggedInUser}
+              authToken={authToken}
+              onLogout={handleLogout}
+            />
+          ) : (
+            <Navigate to="/" replace />
+          )
+        }
+      />
+      <Route
+        path="/driver-license-upload"
         element={
           loggedInUser && authToken ? (
             <DriverLicenseUploadPage
