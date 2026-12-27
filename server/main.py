@@ -60,6 +60,7 @@ enforce_register_rate_limit = rate_limit_dependency(register_rate_limiter, "regi
 class UserLogin(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    identifier: str = ""
     email: str = ""
     password: str = ""
 
@@ -241,30 +242,51 @@ def register(credentials: UserRegister):
 # --- נקודת קצה: כניסה ---
 @app.post("/api/login", dependencies=[Depends(enforce_login_rate_limit)])
 def login(credentials: UserLogin):
-    email = credentials.email.strip().lower()
+    raw_identifier = (credentials.identifier or credentials.email).strip()
     password = credentials.password
 
-    if not email or not password:
-        raise HTTPException(status_code=400, detail="נא למלא מייל וסיסמה")
+    if not raw_identifier or not password:
+        raise HTTPException(status_code=400, detail="נא למלא שם משתמש או אימייל וסיסמה")
+
+    normalized_identifier = raw_identifier.lower()
+    lookup_column = "email" if "@" in raw_identifier else "username"
 
     try:
-        # חיפוש המשתמש בבסיס הנתונים ללא תלות באותיות גדולות/קטנות במייל
-        result = supabase.table("users").select("*").ilike("email", email).execute()
+        # חיפוש המשתמש לפי אימייל (אם מכיל @) או לפי שם משתמש, ללא תלות באותיות גדולות/קטנות
+        result = (
+            supabase.table("users")
+            .select("*")
+            .ilike(lookup_column, normalized_identifier)
+            .execute()
+        )
     except APIError as exc:
+        message = str(exc).lower()
+        if lookup_column == "username" and (
+            "42703" in message
+            or "pgrst204" in message
+            or "does not exist" in message
+            or "could not find" in message
+        ):
+            raise HTTPException(
+                status_code=503,
+                detail="עמודת username עדיין לא נוצרה בטבלת users ב-Supabase. יש להריץ את הקובץ server/sql/add_username_to_users.sql.",
+            ) from exc
         raise HTTPException(status_code=500, detail="אירעה שגיאה בעבודה מול מסד הנתונים") from exc
 
     matched_users = [
-        row for row in (result.data or []) if (row.get("email") or "").strip().lower() == email
+        row
+        for row in (result.data or [])
+        if (row.get(lookup_column) or "").strip().lower() == normalized_identifier
     ]
     if not matched_users:
-        raise HTTPException(status_code=401, detail="מייל או סיסמה שגויים")
+        raise HTTPException(status_code=401, detail="שם משתמש/אימייל או סיסמה שגויים")
 
     user = matched_users[0]
 
     # אימות הסיסמה מול הגרסה המוצפנת (הגנה מפני חריגת 72 בייטים ב-bcrypt)
     password_bytes = password.encode("utf-8")
     if len(password_bytes) > MAX_PASSWORD_BYTES:
-        raise HTTPException(status_code=401, detail="מייל או סיסמה שגויים")
+        raise HTTPException(status_code=401, detail="שם משתמש/אימייל או סיסמה שגויים")
 
     password_matches = bcrypt.checkpw(
         password_bytes,
@@ -272,7 +294,7 @@ def login(credentials: UserLogin):
     )
 
     if not password_matches:
-        raise HTTPException(status_code=401, detail="מייל או סיסמה שגויים")
+        raise HTTPException(status_code=401, detail="שם משתמש/אימייל או סיסמה שגויים")
 
     access_token = create_access_token(user["id"], user["email"])
     display_name = user.get("username") or user["email"]

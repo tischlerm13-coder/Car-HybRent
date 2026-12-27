@@ -1,6 +1,7 @@
-const SERVER_URL = 'http://localhost:8000';
+const SERVER_URL = process.env.REACT_APP_SERVER_URL || 'http://localhost:8000';
 
 const SERVER_FIELD_MAP = {
+  identifier: 'identifier',
   username: 'username',
   email: 'email',
   password: 'password',
@@ -81,16 +82,18 @@ export async function registerUser({ username, email, password, confirmPassword 
 }
 
 /**
- * התחברות משתמש קיים דרך שרת FastAPI.
+ * התחברות משתמש קיים באמצעות שם משתמש או כתובת מייל דרך שרת FastAPI.
  */
-export async function loginUser({ email, password }) {
+export async function loginUser({ identifier, email, password }) {
+  const loginIdentifier = String(identifier ?? email ?? '').trim();
+
   let response;
   try {
     response = await fetch(`${SERVER_URL}/api/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        email: String(email || '').trim().toLowerCase(),
+        identifier: loginIdentifier,
         password: String(password || ''),
       }),
     });
@@ -105,7 +108,7 @@ export async function loginUser({ email, password }) {
     const detailMessage =
       typeof data.detail === 'string' && data.detail.trim()
         ? data.detail
-        : 'מייל או סיסמה שגויים';
+        : 'שם משתמש/אימייל או סיסמה שגויים';
     throw createAuthError(detailMessage, response.status, fieldErrors);
   }
 

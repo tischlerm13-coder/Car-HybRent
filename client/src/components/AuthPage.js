@@ -82,15 +82,23 @@ export function validateRegisterForm({ username, email, password, confirmPasswor
   return errors;
 }
 
-export function validateLoginForm({ email, password }) {
+export function validateLoginForm({ identifier, password }) {
   const errors = {};
-  const trimmedEmail = String(email || '').trim().toLowerCase();
+  const trimmedIdentifier = String(identifier || '').trim();
   const rawPassword = String(password || '');
 
-  if (!trimmedEmail) {
-    errors.email = 'נא להזין כתובת מייל';
-  } else if (!isValidEmail(trimmedEmail)) {
-    errors.email = 'פורמט כתובת המייל אינו תקין';
+  if (!trimmedIdentifier) {
+    errors.identifier = 'נא להזין שם משתמש או אימייל';
+  } else if (trimmedIdentifier.includes('@')) {
+    if (!isValidEmail(trimmedIdentifier)) {
+      errors.identifier = 'פורמט כתובת המייל אינו תקין';
+    }
+  } else if (
+    trimmedIdentifier.length < MIN_USERNAME_LENGTH ||
+    trimmedIdentifier.length > MAX_USERNAME_LENGTH ||
+    !USERNAME_REGEX.test(trimmedIdentifier)
+  ) {
+    errors.identifier = 'שם המשתמש אינו תקין (3–30 תווים, ללא רווחים)';
   }
 
   if (!rawPassword) {
@@ -105,6 +113,7 @@ export function validateLoginForm({ email, password }) {
  */
 function AuthPage({ onLoginSuccess }) {
   const [mode, setMode] = useState('login'); // 'login' | 'register'
+  const [identifier, setIdentifier] = useState('');
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -113,6 +122,7 @@ function AuthPage({ onLoginSuccess }) {
   const [banner, setBanner] = useState(null); // { type: 'success' | 'error', text: string }
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  const identifierRef = useRef(null);
   const usernameRef = useRef(null);
   const emailRef = useRef(null);
   const passwordRef = useRef(null);
@@ -123,8 +133,9 @@ function AuthPage({ onLoginSuccess }) {
   const focusFirstInvalidField = (errors) => {
     const fieldOrder = isRegister
       ? ['username', 'email', 'password', 'confirmPassword']
-      : ['email', 'password'];
+      : ['identifier', 'password'];
     const refs = {
+      identifier: identifierRef,
       username: usernameRef,
       email: emailRef,
       password: passwordRef,
@@ -179,7 +190,7 @@ function AuthPage({ onLoginSuccess }) {
   };
 
   const handleFieldBlur = (fieldName) => {
-    const values = { username, email, password, confirmPassword };
+    const values = { identifier, username, email, password, confirmPassword };
     const value = values[fieldName];
     if (!value && !fieldErrors[fieldName]) {
       return;
@@ -201,7 +212,7 @@ function AuthPage({ onLoginSuccess }) {
     event.preventDefault();
     if (isSubmitting) return;
 
-    const values = { username, email, password, confirmPassword };
+    const values = { identifier, username, email, password, confirmPassword };
     const validationErrors = isRegister
       ? validateRegisterForm(values)
       : validateLoginForm(values);
@@ -222,9 +233,10 @@ function AuthPage({ onLoginSuccess }) {
         const data = await registerUser(values);
         const registeredEmail = data?.user?.email || email.trim().toLowerCase();
         setUsername('');
+        setEmail('');
         setPassword('');
         setConfirmPassword('');
-        setEmail(registeredEmail);
+        setIdentifier(registeredEmail);
         setFieldErrors({});
         setMode('login');
         setBanner({
@@ -232,9 +244,11 @@ function AuthPage({ onLoginSuccess }) {
           text: data.message || 'ההרשמה הושלמה בהצלחה! כעת ניתן להתחבר.',
         });
       } else {
-        const data = await loginUser({ email, password });
+        const data = await loginUser({ identifier, password });
         onLoginSuccess({
-          email: data.email || email.trim().toLowerCase(),
+          email:
+            data.email ||
+            (identifier.includes('@') ? identifier.trim().toLowerCase() : ''),
           username: data.username || null,
           token: data.access_token || null,
         });
@@ -312,7 +326,7 @@ function AuthPage({ onLoginSuccess }) {
           <p className="auth-header__subtitle">
             {isRegister
               ? 'הירשמו באמצעות שם משתמש, כתובת מייל וסיסמה כדי להתחיל'
-              : 'הזינו את כתובת המייל והסיסמה כדי להמשיך'}
+              : 'הזינו שם משתמש או כתובת מייל וסיסמה כדי להמשיך'}
           </p>
         </header>
 
@@ -326,88 +340,130 @@ function AuthPage({ onLoginSuccess }) {
         )}
 
         <form className="auth-form" onSubmit={handleSubmit} noValidate>
-          {isRegister && (
+          {isRegister ? (
+            <>
+              <div className="form-field">
+                <label className="form-field__label" htmlFor="auth-username">
+                  שם משתמש
+                </label>
+                <input
+                  ref={usernameRef}
+                  id="auth-username"
+                  name="username"
+                  type="text"
+                  autoComplete="username"
+                  maxLength={MAX_USERNAME_LENGTH}
+                  className={`form-field__input ${
+                    fieldErrors.username ? 'form-field__input--error' : ''
+                  }`}
+                  placeholder="לדוגמה: yossi_cohen"
+                  value={username}
+                  onChange={(e) => {
+                    const nextUsername = e.target.value;
+                    setUsername(nextUsername);
+                    revalidateFieldIfErrored('username', {
+                      identifier,
+                      username: nextUsername,
+                      email,
+                      password,
+                      confirmPassword,
+                    });
+                  }}
+                  onBlur={() => handleFieldBlur('username')}
+                  disabled={isSubmitting}
+                  aria-invalid={Boolean(fieldErrors.username)}
+                  aria-describedby={
+                    fieldErrors.username ? 'auth-username-error' : 'auth-username-hint'
+                  }
+                />
+                {fieldErrors.username ? (
+                  <span id="auth-username-error" className="form-field__error" role="alert">
+                    {fieldErrors.username}
+                  </span>
+                ) : (
+                  <span id="auth-username-hint" className="form-field__hint">
+                    3–30 תווים: אותיות בעברית או באנגלית, ספרות, _ או -
+                  </span>
+                )}
+              </div>
+
+              <div className="form-field">
+                <label className="form-field__label" htmlFor="auth-email">
+                  כתובת מייל
+                </label>
+                <input
+                  ref={emailRef}
+                  id="auth-email"
+                  name="email"
+                  type="email"
+                  autoComplete="email"
+                  className={`form-field__input form-field__input--ltr ${
+                    fieldErrors.email ? 'form-field__input--error' : ''
+                  }`}
+                  placeholder="name@example.com"
+                  value={email}
+                  onChange={(e) => {
+                    const nextEmail = e.target.value;
+                    setEmail(nextEmail);
+                    revalidateFieldIfErrored('email', {
+                      identifier,
+                      username,
+                      email: nextEmail,
+                      password,
+                      confirmPassword,
+                    });
+                  }}
+                  onBlur={() => handleFieldBlur('email')}
+                  disabled={isSubmitting}
+                  aria-invalid={Boolean(fieldErrors.email)}
+                  aria-describedby={fieldErrors.email ? 'auth-email-error' : undefined}
+                />
+                {fieldErrors.email && (
+                  <span id="auth-email-error" className="form-field__error" role="alert">
+                    {fieldErrors.email}
+                  </span>
+                )}
+              </div>
+            </>
+          ) : (
             <div className="form-field">
-              <label className="form-field__label" htmlFor="auth-username">
-                שם משתמש
+              <label className="form-field__label" htmlFor="auth-identifier">
+                שם משתמש או אימייל
               </label>
               <input
-                ref={usernameRef}
-                id="auth-username"
-                name="username"
+                ref={identifierRef}
+                id="auth-identifier"
+                name="identifier"
                 type="text"
                 autoComplete="username"
-                maxLength={MAX_USERNAME_LENGTH}
                 className={`form-field__input ${
-                  fieldErrors.username ? 'form-field__input--error' : ''
+                  fieldErrors.identifier ? 'form-field__input--error' : ''
                 }`}
-                placeholder="לדוגמה: yossi_cohen"
-                value={username}
+                placeholder="שם משתמש או name@example.com"
+                value={identifier}
                 onChange={(e) => {
-                  const nextUsername = e.target.value;
-                  setUsername(nextUsername);
-                  revalidateFieldIfErrored('username', {
-                    username: nextUsername,
+                  const nextIdentifier = e.target.value;
+                  setIdentifier(nextIdentifier);
+                  revalidateFieldIfErrored('identifier', {
+                    identifier: nextIdentifier,
+                    username,
                     email,
                     password,
                     confirmPassword,
                   });
                 }}
-                onBlur={() => handleFieldBlur('username')}
+                onBlur={() => handleFieldBlur('identifier')}
                 disabled={isSubmitting}
-                aria-invalid={Boolean(fieldErrors.username)}
-                aria-describedby={
-                  fieldErrors.username ? 'auth-username-error' : 'auth-username-hint'
-                }
+                aria-invalid={Boolean(fieldErrors.identifier)}
+                aria-describedby={fieldErrors.identifier ? 'auth-identifier-error' : undefined}
               />
-              {fieldErrors.username ? (
-                <span id="auth-username-error" className="form-field__error" role="alert">
-                  {fieldErrors.username}
-                </span>
-              ) : (
-                <span id="auth-username-hint" className="form-field__hint">
-                  3–30 תווים: אותיות בעברית או באנגלית, ספרות, _ או -
+              {fieldErrors.identifier && (
+                <span id="auth-identifier-error" className="form-field__error" role="alert">
+                  {fieldErrors.identifier}
                 </span>
               )}
             </div>
           )}
-
-          <div className="form-field">
-            <label className="form-field__label" htmlFor="auth-email">
-              כתובת מייל
-            </label>
-            <input
-              ref={emailRef}
-              id="auth-email"
-              name="email"
-              type="email"
-              autoComplete="email"
-              className={`form-field__input form-field__input--ltr ${
-                fieldErrors.email ? 'form-field__input--error' : ''
-              }`}
-              placeholder="name@example.com"
-              value={email}
-              onChange={(e) => {
-                const nextEmail = e.target.value;
-                setEmail(nextEmail);
-                revalidateFieldIfErrored('email', {
-                  username,
-                  email: nextEmail,
-                  password,
-                  confirmPassword,
-                });
-              }}
-              onBlur={() => handleFieldBlur('email')}
-              disabled={isSubmitting}
-              aria-invalid={Boolean(fieldErrors.email)}
-              aria-describedby={fieldErrors.email ? 'auth-email-error' : undefined}
-            />
-            {fieldErrors.email && (
-              <span id="auth-email-error" className="form-field__error" role="alert">
-                {fieldErrors.email}
-              </span>
-            )}
-          </div>
 
           <div className="form-field">
             <label className="form-field__label" htmlFor="auth-password">
@@ -428,6 +484,7 @@ function AuthPage({ onLoginSuccess }) {
                 const nextPassword = e.target.value;
                 setPassword(nextPassword);
                 revalidateFieldIfErrored('password', {
+                  identifier,
                   username,
                   email,
                   password: nextPassword,
@@ -476,6 +533,7 @@ function AuthPage({ onLoginSuccess }) {
                   const nextConfirm = e.target.value;
                   setConfirmPassword(nextConfirm);
                   revalidateFieldIfErrored('confirmPassword', {
+                    identifier,
                     username,
                     email,
                     password,
