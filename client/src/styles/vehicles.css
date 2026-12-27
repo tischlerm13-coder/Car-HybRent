@@ -1,0 +1,220 @@
+/* עיצוב מסך ניהול צי וקליטת רכב חדש — תואם למערכת העיצוב ב-app.css */
+
+.vehicles-feedback-alert {
+  scroll-margin-top: 88px;
+}
+
+.vehicles-form-card {
+  scroll-margin-top: 88px;
+}
+
+.vehicles-form-error {
+  margin-bottom: 0;
+  scroll-margin-top: 88px;
+}
+
+.vehicles-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.vehicles-form-grid--triple {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.vehicles-form-hint {
+  margin: 0 0 4px;
+  font-size: 0.88rem;
+  color: var(--text-secondary);
+}
+
+.vehicles-input--error {
+  border-color: #dc2626;
+}
+
+.vehicles-input--error:focus {
+  border-color: #dc2626;
+  box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.15);
+}
+
+.vehicles-field-helper {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.vehicles-category-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid #fcd34d;
+  background-color: #fffbeb;
+  color: #92400e;
+  font-size: 0.86rem;
+}
+
+.vehicles-category-notice--error {
+  border-color: var(--error-border);
+  background-color: var(--error-bg);
+  color: var(--error-text);
+}
+
+.vehicles-category-notice__link {
+  color: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.vehicles-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.vehicles-toolbar__title {
+  margin: 0;
+}
+
+.vehicles-count {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background-color: var(--bg-muted);
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  padding: 4px 12px;
+}
+
+.vehicles-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+
+.vehicles-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 780px;
+  background-color: var(--bg-surface);
+}
+
+.vehicles-table th,
+.vehicles-table td {
+  padding: 13px 14px;
+  text-align: right;
+  border-bottom: 1px solid var(--border-color);
+  vertical-align: middle;
+}
+
+.vehicles-table thead th {
+  background-color: var(--bg-muted);
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.vehicles-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.vehicles-table tbody tr:hover {
+  background-color: #f8fafc;
+}
+
+.vehicles-plate-badge {
+  display: inline-block;
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-family: 'Cascadia Code', 'Consolas', 'Courier New', monospace;
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  background-color: #fef9c3;
+  color: #1e293b;
+  border: 1px solid #facc15;
+  border-radius: 6px;
+  padding: 3px 9px;
+  white-space: nowrap;
+}
+
+.vehicles-year {
+  direction: ltr;
+  unicode-bidi: isolate;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.vehicles-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.vehicles-status--preparing {
+  background-color: #fef3c7;
+  color: #92400e;
+  border: 1px solid #fcd34d;
+}
+
+.vehicles-status--available {
+  background-color: var(--success-bg);
+  color: var(--success-text);
+  border: 1px solid var(--success-border);
+}
+
+.vehicles-status--rented {
+  background-color: var(--brand-soft);
+  color: var(--brand-primary);
+  border: 1px solid #bae6fd;
+}
+
+.vehicles-status--maintenance {
+  background-color: #ffedd5;
+  color: #9a3412;
+  border: 1px solid #fdba74;
+}
+
+.vehicles-status--inactive {
+  background-color: #e2e8f0;
+  color: var(--text-secondary);
+  border: 1px solid #cbd5e1;
+}
+
+.btn-sm {
+  padding: 6px 12px;
+  font-size: 0.85rem;
+  border-radius: 8px;
+}
+
+@media (max-width: 820px) {
+  .vehicles-form-grid--triple {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .vehicles-form-grid,
+  .vehicles-form-grid--triple {
+    grid-template-columns: 1fr;
+  }
+
+  .vehicles-table th,
+  .vehicles-table td {
+    padding: 10px 12px;
+  }
+}
