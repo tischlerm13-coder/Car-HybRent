@@ -18,6 +18,7 @@ from routes.driver_licenses import create_driver_licenses_router
 from routes.notifications import create_notifications_router
 from routes.payment_methods import create_payment_methods_router
 from routes.vehicle_categories import create_vehicle_categories_router
+from routes.vehicles import create_vehicles_router
 
 MIN_USERNAME_LENGTH = 3
 MAX_USERNAME_LENGTH = 30
@@ -318,6 +319,7 @@ app.include_router(create_driver_licenses_router(supabase, get_current_user))
 app.include_router(create_driver_license_uploads_router(get_current_user))
 app.include_router(create_notifications_router(supabase, get_current_user))
 app.include_router(create_vehicle_categories_router(supabase, get_current_user))
+app.include_router(create_vehicles_router(supabase, get_current_user))
 
 
 # נקודת קצה לבדיקה שהשרת עובד
