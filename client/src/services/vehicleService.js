@@ -136,3 +136,46 @@ export async function createVehicle(authToken, payload) {
     'קליטת הרכב נכשלה'
   );
 }
+
+/**
+ * שליפת רשימת היצרנים הייחודית עם מספר הרכבים לכל יצרן.
+ */
+export async function getVehicleManufacturers(authToken) {
+  if (!authToken) {
+    throw createApiError('נדרשת התחברות לצפייה ברשימת היצרנים', 401);
+  }
+
+  const data = await requestJson(
+    `${SERVER_URL}${BASE_PATH}/manufacturers`,
+    {
+      method: 'GET',
+      headers: buildAuthHeaders(authToken),
+    },
+    'שגיאה בטעינת רשימת היצרנים'
+  );
+
+  return Array.isArray(data) ? data : [];
+}
+
+/**
+ * חיפוש רכבים לפי יצרן (תומך בהתאמה חלקית ולא רגישה לאותיות גדולות/קטנות).
+ */
+export async function searchVehiclesByManufacturer(authToken, manufacturer) {
+  if (!authToken) {
+    throw createApiError('נדרשת התחברות לחיפוש רכבים', 401);
+  }
+
+  const trimmed = String(manufacturer ?? '').trim();
+  const query = new URLSearchParams({ manufacturer: trimmed }).toString();
+
+  const data = await requestJson(
+    `${SERVER_URL}${BASE_PATH}/search?${query}`,
+    {
+      method: 'GET',
+      headers: buildAuthHeaders(authToken),
+    },
+    'אירעה שגיאה בחיפוש הרכבים'
+  );
+
+  return Array.isArray(data) ? data : [];
+}
