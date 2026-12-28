@@ -84,10 +84,10 @@ const HUB_FEATURES = [
   },
   {
     id: 'book-car',
-    title: 'הזמנת רכב',
+    title: 'השכרת רכב',
     description: 'חיפוש רכבים זמינים, השוואת דגמים ובחירת תאריכי השכרה.',
-    route: '/book-car',
-    status: 'coming_soon',
+    route: '/vehicle-search',
+    status: 'active',
     icon: (
       <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
         <path d="M5 17h14v-5l-2-5H7L5 12v5z" />

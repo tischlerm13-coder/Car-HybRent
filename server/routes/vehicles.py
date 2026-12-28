@@ -1,12 +1,18 @@
 from datetime import datetime, timezone
 import re
-from typing import Literal
+from typing import Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from postgrest.exceptions import APIError
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from supabase import Client
+
+from services.vehicle_search_service import (
+    InvalidManufacturerQueryError,
+    list_vehicle_manufacturers,
+    search_vehicles_by_manufacturer,
+)
 
 TABLE_NAME = "vehicles"
 CATEGORIES_TABLE_NAME = "vehicle_categories"
@@ -131,8 +137,35 @@ class VehicleResponse(BaseModel):
     updated_at: datetime
 
 
+class ManufacturerSummaryResponse(BaseModel):
+    manufacturer: str
+    vehicle_count: int
+
+
 def create_vehicles_router(supabase: Client, get_current_user) -> APIRouter:
     router = APIRouter(prefix="/api/vehicles", tags=["vehicles"])
+
+    @router.get("/manufacturers", response_model=list[ManufacturerSummaryResponse])
+    def get_manufacturers(current_user: dict = Depends(get_current_user)):
+        try:
+            return list_vehicle_manufacturers(supabase)
+        except APIError as exc:
+            raise _handle_supabase_error(exc) from exc
+
+    @router.get("/search", response_model=list[VehicleResponse])
+    def search_vehicles(
+        manufacturer: Optional[str] = Query(
+            default=None,
+            description="שם יצרן לחיפוש (תומך בהתאמה חלקית ולא תלוי באותיות גדולות/קטנות)",
+        ),
+        current_user: dict = Depends(get_current_user),
+    ):
+        try:
+            return search_vehicles_by_manufacturer(supabase, manufacturer)
+        except InvalidManufacturerQueryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except APIError as exc:
+            raise _handle_supabase_error(exc) from exc
 
     @router.get("", response_model=list[VehicleResponse])
     def list_vehicles(current_user: dict = Depends(get_current_user)):

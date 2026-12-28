@@ -6,6 +6,7 @@ import DeveloperHub from './components/DeveloperHub';
 import PaymentMethodPage from './components/PaymentMethodPage';
 import VehicleCategoriesPage from './components/VehicleCategoriesPage';
 import VehiclesPage from './components/VehiclesPage';
+import VehicleSearchPage from './components/VehicleSearchPage';
 import DriverLicensePage from './components/DriverLicensePage';
 import DriverLicenseUploadPage from './components/DriverLicenseUploadPage';
 import BookingPlaceholderPage from './components/BookingPlaceholderPage';
@@ -104,6 +105,20 @@ function App() {
         element={
           loggedInUser && authToken ? (
             <VehiclesPage
+              userEmail={loggedInUser}
+              authToken={authToken}
+              onLogout={handleLogout}
+            />
+          ) : (
+            <Navigate to="/" replace />
+          )
+        }
+      />
+      <Route
+        path="/vehicle-search"
+        element={
+          loggedInUser && authToken ? (
+            <VehicleSearchPage
               userEmail={loggedInUser}
               authToken={authToken}
               onLogout={handleLogout}
