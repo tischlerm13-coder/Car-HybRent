@@ -220,9 +220,15 @@
   padding: 24px;
 }
 
+.reservation-modal--wide {
+  max-width: 640px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+}
+
 .reservation-modal__header {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 16px;
@@ -230,9 +236,15 @@
 
 .reservation-modal__title {
   margin: 0;
-  font-size: 1.12rem;
+  font-size: 1.18rem;
   font-weight: 700;
   color: var(--text-primary);
+}
+
+.reservation-modal__subtitle {
+  margin: 4px 0 0;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
 }
 
 .reservation-modal__close {
@@ -240,12 +252,99 @@
   font-size: 0.95rem;
 }
 
+.reservation-vehicle-summary {
+  background-color: var(--bg-muted);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.reservation-vehicle-summary__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.reservation-vehicle-summary__name {
+  display: block;
+  font-size: 1.02rem;
+  color: var(--text-primary);
+}
+
+.reservation-vehicle-summary__year {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.reservation-vehicle-summary__chips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.reservation-vehicle-summary__chips span {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+
+.reservation-form-section {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  background-color: var(--bg-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.reservation-form-section__title {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.reservation-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
 .reservation-modal__actions {
   display: flex;
   justify-content: flex-end;
 }
 
+.reservation-modal__actions--form {
+  justify-content: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 4px;
+}
+
 @media (max-width: 700px) {
+  .reservation-modal {
+    padding: 18px;
+  }
+
+  .reservation-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .reservation-modal__actions--form .btn {
+    flex: 1;
+  }
   .vehicle-search-controls {
     flex-direction: column;
     align-items: stretch;

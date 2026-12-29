@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import AppHeader from './AppHeader';
+import ReservationRequestModal from './ReservationRequestModal';
 import { getVehicleCategories } from '../services/vehicleCategoryService';
 import {
   getVehicleManufacturers,
@@ -53,7 +54,7 @@ function VehicleSearchPage({ userEmail, authToken, onLogout }) {
   const [searchError, setSearchError] = useState('');
   const [hasSearched, setHasSearched] = useState(false);
   const [lastSearchedQuery, setLastSearchedQuery] = useState('');
-  const [reservationNoticeVehicle, setReservationNoticeVehicle] = useState(null);
+  const [selectedVehicleForReservation, setSelectedVehicleForReservation] = useState(null);
 
   const comboboxRef = useRef(null);
 
@@ -128,21 +129,6 @@ function VehicleSearchPage({ userEmail, authToken, onLogout }) {
     };
   }, [isDropdownOpen]);
 
-  useEffect(() => {
-    if (!reservationNoticeVehicle) return undefined;
-
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
-        setReservationNoticeVehicle(null);
-      }
-    };
-
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [reservationNoticeVehicle]);
-
   const runSearch = async (rawTerm) => {
     if (isSearching) return;
 
@@ -196,7 +182,7 @@ function VehicleSearchPage({ userEmail, authToken, onLogout }) {
     setHasSearched(false);
     setLastSearchedQuery('');
     setIsDropdownOpen(false);
-    setReservationNoticeVehicle(null);
+    setSelectedVehicleForReservation(null);
   };
 
   return (
@@ -436,7 +422,7 @@ function VehicleSearchPage({ userEmail, authToken, onLogout }) {
                       <button
                         type="button"
                         className="btn btn-primary vehicle-result-card__reserve-btn"
-                        onClick={() => setReservationNoticeVehicle(vehicle)}
+                        onClick={() => setSelectedVehicleForReservation(vehicle)}
                       >
                         שריון רכב
                       </button>
@@ -449,50 +435,12 @@ function VehicleSearchPage({ userEmail, authToken, onLogout }) {
         </section>
       </main>
 
-      {reservationNoticeVehicle && (
-        <div
-          className="reservation-modal-backdrop"
-          role="presentation"
-          onClick={() => setReservationNoticeVehicle(null)}
-        >
-          <div
-            className="reservation-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="reservationModalTitle"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="reservation-modal__header">
-              <h2 id="reservationModalTitle" className="reservation-modal__title">
-                שריון רכב — {reservationNoticeVehicle.make} {reservationNoticeVehicle.model}
-              </h2>
-              <button
-                type="button"
-                className="btn btn-ghost reservation-modal__close"
-                onClick={() => setReservationNoticeVehicle(null)}
-                aria-label="סגור הודעה"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="alert alert--info" style={{ marginBottom: 18 }}>
-              <span>
-                אפשרות השריון נמצאת כרגע בפיתוח. בקרוב תוכלו לשריין את הרכב ולהמשיך בתהליך ההשכרה.
-              </span>
-            </div>
-
-            <div className="reservation-modal__actions">
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setReservationNoticeVehicle(null)}
-              >
-                הבנתי
-              </button>
-            </div>
-          </div>
-        </div>
+      {selectedVehicleForReservation && (
+        <ReservationRequestModal
+          vehicle={selectedVehicleForReservation}
+          categoryName={categoryNameById.get(selectedVehicleForReservation.category_id)}
+          onClose={() => setSelectedVehicleForReservation(null)}
+        />
       )}
     </div>
   );
