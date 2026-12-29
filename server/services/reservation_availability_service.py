@@ -219,3 +219,52 @@ def check_vehicle_availability(
         "start_datetime": normalize_to_jerusalem(start_datetime),
         "end_datetime": normalize_to_jerusalem(end_datetime),
     }
+
+
+def create_reservation_request(
+    supabase: Client,
+    user_id: int,
+    vehicle_id: str,
+    pickup_branch_id: str,
+    return_branch_id: str,
+    start_datetime: datetime,
+    end_datetime: datetime,
+    now: Optional[datetime] = None,
+    blocking_statuses: Sequence[str] = BLOCKING_RESERVATION_STATUSES,
+) -> Dict[str, Any]:
+    """
+    מאמת מחדש את כל תנאי הזמינות בצד השרת, ואם הרכב זמין יוצר בקשת שריון חדשה
+    בסטטוס PENDING_COMPLETION (אינה חוסמת רכבים ואינה משנה את סטטוס הרכב).
+    """
+    availability = check_vehicle_availability(
+        supabase=supabase,
+        vehicle_id=vehicle_id,
+        pickup_branch_id=pickup_branch_id,
+        return_branch_id=return_branch_id,
+        start_datetime=start_datetime,
+        end_datetime=end_datetime,
+        now=now,
+        blocking_statuses=blocking_statuses,
+    )
+    if not availability["is_available"]:
+        return {
+            "created": False,
+            "reason_code": availability["reason_code"],
+            "message": availability["message"],
+        }
+
+    insert_data = {
+        "user_id": user_id,
+        "vehicle_id": vehicle_id,
+        "pickup_branch_id": pickup_branch_id,
+        "return_branch_id": return_branch_id,
+        "start_datetime": availability["start_datetime"].isoformat(),
+        "end_datetime": availability["end_datetime"].isoformat(),
+        "status": NON_BLOCKING_INITIAL_STATUS,
+    }
+    created = supabase.table(RESERVATIONS_TABLE_NAME).insert(insert_data).execute()
+    rows = created.data or []
+    return {
+        "created": True,
+        "reservation": rows[0] if rows else None,
+    }

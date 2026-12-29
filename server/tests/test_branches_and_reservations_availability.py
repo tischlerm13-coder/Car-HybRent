@@ -27,12 +27,14 @@ JERUSALEM_TZ = ZoneInfo("Asia/Jerusalem")
 
 
 class FakeTableQuery:
-    def __init__(self, rows, table_name):
+    def __init__(self, rows, table_name, allow_reservation_insert=False):
         self._rows = rows
         self._table_name = table_name
+        self._allow_reservation_insert = allow_reservation_insert
         self._filters = []
         self._order_col = None
         self._limit = None
+        self._insert_data = None
 
     def select(self, _columns: str):
         return self
@@ -49,13 +51,27 @@ class FakeTableQuery:
         self._limit = n
         return self
 
-    def insert(self, _data):
-        raise AssertionError(f"Unexpected write/insert on {self._table_name} during availability check")
+    def insert(self, data):
+        if self._table_name != "reservations" or not self._allow_reservation_insert:
+            raise AssertionError(
+                f"Unexpected write/insert on {self._table_name} during read/availability check"
+            )
+        self._insert_data = dict(data)
+        return self
 
     def update(self, _data):
-        raise AssertionError(f"Unexpected update on {self._table_name} during availability check")
+        raise AssertionError(f"Unexpected update on {self._table_name}")
 
     def execute(self):
+        if self._insert_data is not None:
+            row = {
+                "id": str(uuid.uuid4()),
+                "created_at": datetime.now(ZoneInfo("UTC")).isoformat(),
+                **self._insert_data,
+            }
+            self._rows.append(row)
+            return SimpleNamespace(data=[dict(row)])
+
         matched = [
             dict(row)
             for row in self._rows
@@ -69,16 +85,21 @@ class FakeTableQuery:
 
 
 class FakeSupabase:
-    def __init__(self, vehicles=None, branches=None, reservations=None):
+    def __init__(self, vehicles=None, branches=None, reservations=None, allow_reservation_insert=False):
         self.tables = {
             "vehicles": list(vehicles or []),
             "branches": list(branches or []),
             "reservations": list(reservations or []),
         }
+        self.allow_reservation_insert = allow_reservation_insert
 
     def table(self, name: str):
         assert name in self.tables, f"Unexpected table: {name}"
-        return FakeTableQuery(self.tables[name], name)
+        return FakeTableQuery(
+            self.tables[name],
+            name,
+            allow_reservation_insert=self.allow_reservation_insert,
+        )
 
 
 class TestBranchesAndAvailability(unittest.TestCase):
@@ -291,6 +312,143 @@ class TestBranchesAndAvailability(unittest.TestCase):
     def test_extra_forbidden_fields_return_422(self):
         resp = self._check_payload(user_id=999)
         self.assertEqual(resp.status_code, 422)
+
+
+class TestCreateReservationEndpoint(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime(2026, 12, 29, 12, 0, tzinfo=JERUSALEM_TZ)
+        self.future_start = self.now + timedelta(hours=2)
+        self.future_end = self.now + timedelta(hours=26)
+
+        self.vehicle_available = str(uuid.uuid4())
+        self.vehicle_preparing = str(uuid.uuid4())
+        self.vehicle_free_floating = str(uuid.uuid4())
+
+        self.branch_tlv = str(uuid.uuid4())
+        self.branch_haifa = str(uuid.uuid4())
+        self.branch_inactive = str(uuid.uuid4())
+
+        self.vehicles = [
+            {"id": self.vehicle_available, "status": "available", "rental_model": "hybrid"},
+            {"id": self.vehicle_preparing, "status": "preparing", "rental_model": "hybrid"},
+            {"id": self.vehicle_free_floating, "status": "available", "rental_model": "free_floating"},
+        ]
+        self.branches = [
+            {"id": self.branch_tlv, "name": "תל אביב", "address": "תל אביב", "is_active": True},
+            {"id": self.branch_haifa, "name": "חיפה", "address": "חיפה", "is_active": True},
+            {"id": self.branch_inactive, "name": "לא פעיל", "address": "באר שבע", "is_active": False},
+        ]
+        self.sb = FakeSupabase(
+            vehicles=self.vehicles,
+            branches=self.branches,
+            reservations=[],
+            allow_reservation_insert=True,
+        )
+        self.app = FastAPI()
+        self.authenticated_user = {"id": 42, "email": "renter@example.com"}
+
+        def fake_current_user():
+            return self.authenticated_user
+
+        self.app.include_router(create_reservations_router(self.sb, fake_current_user))
+        self.client = TestClient(self.app)
+
+    def _create_payload(self, **overrides):
+        body = {
+            "vehicle_id": self.vehicle_available,
+            "pickup_branch_id": self.branch_tlv,
+            "return_branch_id": self.branch_haifa,
+            "start_datetime": self.future_start.isoformat(),
+            "end_datetime": self.future_end.isoformat(),
+        }
+        body.update(overrides)
+        with patch(
+            "services.reservation_availability_service.get_jerusalem_now",
+            return_value=self.now,
+        ):
+            return self.client.post("/api/reservations", json=body)
+
+    def test_create_reservation_success_sets_pending_completion_and_auth_user(self):
+        resp = self._create_payload()
+        self.assertEqual(resp.status_code, 201)
+        body = resp.json()
+        self.assertIn("הבקשה לשריון הרכב נשמרה בהצלחה", body["message"])
+        created = body["reservation"]
+        self.assertEqual(created["user_id"], 42)
+        self.assertEqual(created["vehicle_id"], self.vehicle_available)
+        self.assertEqual(created["pickup_branch_id"], self.branch_tlv)
+        self.assertEqual(created["return_branch_id"], self.branch_haifa)
+        self.assertEqual(created["status"], "PENDING_COMPLETION")
+        self.assertEqual(len(self.sb.tables["reservations"]), 1)
+        # סטטוס הרכב לא השתנה
+        self.assertEqual(self.sb.tables["vehicles"][0]["status"], "available")
+
+    def test_rejects_client_supplied_user_id_or_status(self):
+        for bad_override in ({"user_id": 999}, {"status": "CONFIRMED"}):
+            with self.subTest(bad_override=bad_override):
+                resp = self._create_payload(**bad_override)
+                self.assertEqual(resp.status_code, 422)
+        self.assertEqual(len(self.sb.tables["reservations"]), 0)
+
+    def test_rejects_unavailable_or_missing_vehicle_and_does_not_save(self):
+        resp_missing = self._create_payload(vehicle_id=str(uuid.uuid4()))
+        self.assertEqual(resp_missing.status_code, 404)
+
+        resp_preparing = self._create_payload(vehicle_id=self.vehicle_preparing)
+        self.assertEqual(resp_preparing.status_code, 409)
+
+        resp_ff = self._create_payload(vehicle_id=self.vehicle_free_floating)
+        self.assertEqual(resp_ff.status_code, 409)
+
+        self.assertEqual(len(self.sb.tables["reservations"]), 0)
+
+    def test_rejects_inactive_or_nonexistent_branch_and_does_not_save(self):
+        self.assertEqual(self._create_payload(pickup_branch_id=self.branch_inactive).status_code, 400)
+        self.assertEqual(self._create_payload(return_branch_id=str(uuid.uuid4())).status_code, 400)
+        self.assertEqual(len(self.sb.tables["reservations"]), 0)
+
+    def test_rejects_invalid_dates_and_does_not_save(self):
+        self.assertEqual(
+            self._create_payload(start_datetime=(self.now - timedelta(minutes=10)).isoformat()).status_code,
+            400,
+        )
+        self.assertEqual(
+            self._create_payload(end_datetime=self.future_start.isoformat()).status_code,
+            400,
+        )
+        self.assertEqual(len(self.sb.tables["reservations"]), 0)
+
+    def test_pending_completion_does_not_block_another_overlapping_request(self):
+        resp1 = self._create_payload()
+        self.assertEqual(resp1.status_code, 201)
+
+        self.authenticated_user = {"id": 77, "email": "other@example.com"}
+        resp2 = self._create_payload()
+        self.assertEqual(resp2.status_code, 201)
+        self.assertEqual(len(self.sb.tables["reservations"]), 2)
+        self.assertEqual(self.sb.tables["reservations"][0]["user_id"], 42)
+        self.assertEqual(self.sb.tables["reservations"][1]["user_id"], 77)
+
+    def test_unauthenticated_create_reservation_rejected_401(self):
+        unauth_app = FastAPI()
+
+        def reject_unauth():
+            raise HTTPException(status_code=401, detail="נדרשת התחברות")
+
+        unauth_app.include_router(create_reservations_router(self.sb, reject_unauth))
+        unauth_client = TestClient(unauth_app)
+        resp = unauth_client.post(
+            "/api/reservations",
+            json={
+                "vehicle_id": self.vehicle_available,
+                "pickup_branch_id": self.branch_tlv,
+                "return_branch_id": self.branch_haifa,
+                "start_datetime": self.future_start.isoformat(),
+                "end_datetime": self.future_end.isoformat(),
+            },
+        )
+        self.assertEqual(resp.status_code, 401)
+        self.assertEqual(len(self.sb.tables["reservations"]), 0)
 
 
 if __name__ == "__main__":

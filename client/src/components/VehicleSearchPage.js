@@ -439,6 +439,8 @@ function VehicleSearchPage({ userEmail, authToken, onLogout }) {
         <ReservationRequestModal
           vehicle={selectedVehicleForReservation}
           categoryName={categoryNameById.get(selectedVehicleForReservation.category_id)}
+          authToken={authToken}
+          onLogout={onLogout}
           onClose={() => setSelectedVehicleForReservation(null)}
         />
       )}

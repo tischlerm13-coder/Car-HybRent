@@ -1,26 +1,10 @@
-import React, { useEffect, useState } from 'react';
-
-/**
- * נתוני הדגמה זמניים עבור סניפים (ללא מזהי UUID אמיתיים).
- * ב-Task 3 הרשימה תוחלף בנתונים המגיעים מהשרת דרך GET /api/branches.
- */
-export const DEMO_BRANCHES = [
-  {
-    id: 'demo-branch-tel-aviv',
-    name: 'סניף הדגמה – תל אביב מרכז (זמני)',
-    address: 'רחוב אבן גבירול 100, תל אביב',
-  },
-  {
-    id: 'demo-branch-haifa',
-    name: 'סניף הדגמה – חיפה חוף הכרמל (זמני)',
-    address: 'שדרות פלי"ם 20, חיפה',
-  },
-  {
-    id: 'demo-branch-jerusalem',
-    name: 'סניף הדגמה – ירושלים תחנה מרכזית (זמני)',
-    address: 'רחוב יפו 224, ירושלים',
-  },
-];
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  buildIsraelDateTimeString,
+  checkVehicleAvailability,
+  createReservationRequest,
+  getActiveBranches,
+} from '../services/reservationService';
 
 const PROPULSION_LABELS = {
   gasoline: 'בנזין',
@@ -117,10 +101,15 @@ export function validateReservationForm(values, availableBranches, israelNow = g
 }
 
 /**
- * חלונית טופס בקשת שריון רכב (Task 2 — ממשק משתמש וולידציה ראשונית בלבד, ללא שליחה לשרת).
+ * חלונית בקשת שריון רכב המחוברת ל-GET /api/branches,
+ * POST /api/reservations/check-availability ו-POST /api/reservations.
  */
-function ReservationRequestModal({ vehicle, categoryName, branches = DEMO_BRANCHES, onClose }) {
+function ReservationRequestModal({ vehicle, categoryName, authToken, onLogout, onClose }) {
   const israelToday = getIsraelNowParts().dateStr;
+
+  const [branches, setBranches] = useState([]);
+  const [isLoadingBranches, setIsLoadingBranches] = useState(true);
+  const [branchesError, setBranchesError] = useState('');
 
   const [pickupBranchId, setPickupBranchId] = useState('');
   const [pickupDate, setPickupDate] = useState('');
@@ -132,11 +121,42 @@ function ReservationRequestModal({ vehicle, categoryName, branches = DEMO_BRANCH
 
   const [fieldErrors, setFieldErrors] = useState({});
   const [formSummaryError, setFormSummaryError] = useState('');
-  const [validatedSummary, setValidatedSummary] = useState(null);
+
+  const [isCheckingAvailability, setIsCheckingAvailability] = useState(false);
+  const [availabilityResult, setAvailabilityResult] = useState(null);
+  const [availabilityError, setAvailabilityError] = useState('');
+
+  const [isSubmittingReservation, setIsSubmittingReservation] = useState(false);
+  const [submitError, setSubmitError] = useState('');
+  const [createdReservation, setCreatedReservation] = useState(null);
+  const [createdMessage, setCreatedMessage] = useState('');
+
+  const isBusy = isLoadingBranches || isCheckingAvailability || isSubmittingReservation;
+
+  const loadBranches = useCallback(async () => {
+    setIsLoadingBranches(true);
+    setBranchesError('');
+    try {
+      const activeBranches = await getActiveBranches(authToken);
+      setBranches(activeBranches);
+    } catch (err) {
+      if (err.status === 401) {
+        onLogout();
+        return;
+      }
+      setBranchesError(err.message || 'לא ניתן לטעון את רשימת הסניפים כעת');
+    } finally {
+      setIsLoadingBranches(false);
+    }
+  }, [authToken, onLogout]);
+
+  useEffect(() => {
+    loadBranches();
+  }, [loadBranches]);
 
   useEffect(() => {
     const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !isCheckingAvailability && !isSubmittingReservation) {
         onClose();
       }
     };
@@ -145,7 +165,7 @@ function ReservationRequestModal({ vehicle, categoryName, branches = DEMO_BRANCH
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [onClose]);
+  }, [isCheckingAvailability, isSubmittingReservation, onClose]);
 
   if (!vehicle) return null;
 
@@ -156,9 +176,11 @@ function ReservationRequestModal({ vehicle, categoryName, branches = DEMO_BRANCH
   const propulsionLabel = PROPULSION_LABELS[vehicle.propulsion_type] || vehicle.propulsion_type || '—';
   const rentalModelLabel = RENTAL_MODEL_LABELS[vehicle.rental_model] || vehicle.rental_model || '—';
 
-  const clearFeedback = () => {
-    if (validatedSummary) setValidatedSummary(null);
+  const resetAvailabilityAndSubmitState = () => {
     if (formSummaryError) setFormSummaryError('');
+    if (availabilityResult) setAvailabilityResult(null);
+    if (availabilityError) setAvailabilityError('');
+    if (submitError) setSubmitError('');
   };
 
   const clearFieldError = (fieldKey) => {
@@ -177,18 +199,27 @@ function ReservationRequestModal({ vehicle, categoryName, branches = DEMO_BRANCH
       setReturnBranchId(nextId);
       clearFieldError('returnBranchId');
     }
-    clearFeedback();
+    resetAvailabilityAndSubmitState();
   };
 
   const handleReturnBranchChange = (nextId) => {
     setReturnBranchId(nextId);
     setHasCustomReturnBranch(Boolean(nextId));
     clearFieldError('returnBranchId');
-    clearFeedback();
+    resetAvailabilityAndSubmitState();
   };
 
-  const handleSubmit = (event) => {
+  const buildApiPayload = () => ({
+    vehicle_id: vehicle.id,
+    pickup_branch_id: pickupBranchId,
+    return_branch_id: returnBranchId,
+    start_datetime: buildIsraelDateTimeString(pickupDate, pickupTime),
+    end_datetime: buildIsraelDateTimeString(returnDate, returnTime),
+  });
+
+  const handleCheckAvailability = async (event) => {
     event.preventDefault();
+    if (isBusy || createdReservation) return;
 
     const values = {
       pickupBranchId,
@@ -202,32 +233,73 @@ function ReservationRequestModal({ vehicle, categoryName, branches = DEMO_BRANCH
     const errors = validateReservationForm(values, branches);
     if (Object.keys(errors).length > 0) {
       setFieldErrors(errors);
-      setFormSummaryError('יש לתקן את השדות המסומנים לפני המשך התהליך.');
-      setValidatedSummary(null);
+      setFormSummaryError('יש לתקן את השדות המסומנים לפני בדיקת הזמינות.');
+      setAvailabilityResult(null);
+      setAvailabilityError('');
       return;
     }
 
     setFieldErrors({});
     setFormSummaryError('');
+    setAvailabilityError('');
+    setSubmitError('');
+    setAvailabilityResult(null);
+    setIsCheckingAvailability(true);
 
-    const pickupBranch = branches.find((b) => b.id === pickupBranchId);
-    const returnBranch = branches.find((b) => b.id === returnBranchId);
-
-    setValidatedSummary({
-      pickupBranchName: pickupBranch ? pickupBranch.name : pickupBranchId,
-      returnBranchName: returnBranch ? returnBranch.name : returnBranchId,
-      pickupDate,
-      pickupTime,
-      returnDate,
-      returnTime,
-    });
+    try {
+      const result = await checkVehicleAvailability(authToken, buildApiPayload());
+      setAvailabilityResult(result);
+    } catch (err) {
+      if (err.status === 401) {
+        onLogout();
+        return;
+      }
+      setAvailabilityError(err.message || 'אירעה שגיאה בבדיקת זמינות הרכב');
+    } finally {
+      setIsCheckingAvailability(false);
+    }
   };
+
+  const handleConfirmCreateReservation = async () => {
+    if (
+      isSubmittingReservation ||
+      isCheckingAvailability ||
+      !availabilityResult ||
+      !availabilityResult.is_available
+    ) {
+      return;
+    }
+
+    setIsSubmittingReservation(true);
+    setSubmitError('');
+
+    try {
+      const data = await createReservationRequest(authToken, buildApiPayload());
+      setCreatedReservation(data.reservation || {});
+      setCreatedMessage(
+        data.message || 'הבקשה לשריון הרכב נשמרה בהצלחה. השלמת תהליך ההזמנה עדיין בפיתוח.'
+      );
+    } catch (err) {
+      if (err.status === 401) {
+        onLogout();
+        return;
+      }
+      setSubmitError(err.message || 'שמירת בקשת השריון נכשלה');
+    } finally {
+      setIsSubmittingReservation(false);
+    }
+  };
+
+  const pickupBranchObj = branches.find((b) => b.id === pickupBranchId);
+  const returnBranchObj = branches.find((b) => b.id === returnBranchId);
 
   return (
     <div
       className="reservation-modal-backdrop"
       role="presentation"
-      onClick={onClose}
+      onClick={() => {
+        if (!isCheckingAvailability && !isSubmittingReservation) onClose();
+      }}
     >
       <div
         className="reservation-modal reservation-modal--wide"
@@ -249,6 +321,7 @@ function ReservationRequestModal({ vehicle, categoryName, branches = DEMO_BRANCH
             type="button"
             className="btn btn-ghost reservation-modal__close"
             onClick={onClose}
+            disabled={isCheckingAvailability || isSubmittingReservation}
             aria-label="סגור טופס שריון וחזור לרשימה"
           >
             ✕
@@ -275,182 +348,286 @@ function ReservationRequestModal({ vehicle, categoryName, branches = DEMO_BRANCH
           </div>
         </section>
 
-        <div className="alert alert--info" role="note" style={{ marginBottom: 16 }}>
-          <span>
-            סניפי ההדגמה מוצגים באופן זמני לצורך מילוי הטופס. בדיקת הזמינות מול השרת ושמירת בקשת השריון יתווספו בשלב הבא.
-          </span>
-        </div>
+        {createdReservation ? (
+          <div className="reservation-confirmation">
+            <div className="alert alert--success" role="status" style={{ marginBottom: 16 }}>
+              <div>
+                <strong>{createdMessage}</strong>
+                <p style={{ margin: '6px 0 0', fontSize: '0.88rem' }}>
+                  סטטוס בקשה: {createdReservation.status || 'PENDING_COMPLETION'} (בקשה ראשונית — הרכב טרם ננעל או הוזמן סופית).
+                </p>
+                <p style={{ margin: '6px 0 0', fontSize: '0.88rem' }}>
+                  איסוף: {pickupBranchObj ? pickupBranchObj.name : pickupBranchId} ({pickupDate} {pickupTime}) · החזרה: {returnBranchObj ? returnBranchObj.name : returnBranchId} ({returnDate} {returnTime})
+                </p>
+              </div>
+            </div>
 
-        {formSummaryError && (
-          <div className="alert alert--error" role="alert" style={{ marginBottom: 16 }}>
-            <span>{formSummaryError}</span>
+            <div className="reservation-modal__actions reservation-modal__actions--form">
+              <button type="button" className="btn btn-primary" onClick={onClose}>
+                חזרה לרשימת הרכבים
+              </button>
+            </div>
           </div>
+        ) : (
+          <>
+            {isLoadingBranches ? (
+              <div className="reservation-branches-loading" aria-live="polite">
+                <span className="spinner" aria-hidden="true" />
+                <span>טוען רשימת סניפים פעילים...</span>
+              </div>
+            ) : branchesError ? (
+              <div className="alert alert--error" role="alert" style={{ marginBottom: 16 }}>
+                <div style={{ flex: 1 }}>
+                  <p style={{ margin: 0 }}>{branchesError}</p>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ marginTop: 10 }}
+                    onClick={loadBranches}
+                  >
+                    נסה שוב
+                  </button>
+                </div>
+              </div>
+            ) : branches.length === 0 ? (
+              <div className="alert alert--warning" role="alert" style={{ marginBottom: 16 }}>
+                <span>אין סניפים פעילים זמינים במערכת כרגע.</span>
+              </div>
+            ) : null}
+
+            {formSummaryError && (
+              <div className="alert alert--error" role="alert" style={{ marginBottom: 16 }}>
+                <span>{formSummaryError}</span>
+              </div>
+            )}
+
+            {availabilityError && (
+              <div className="alert alert--error" role="alert" style={{ marginBottom: 16 }}>
+                <span>{availabilityError}</span>
+              </div>
+            )}
+
+            {submitError && (
+              <div className="alert alert--error" role="alert" style={{ marginBottom: 16 }}>
+                <span>{submitError}</span>
+              </div>
+            )}
+
+            {availabilityResult && !availabilityResult.is_available && (
+              <div className="alert alert--error" role="alert" style={{ marginBottom: 16 }}>
+                <div>
+                  <strong>הרכב אינו זמין לשריון</strong>
+                  <p style={{ margin: '4px 0 0' }}>{availabilityResult.message}</p>
+                </div>
+              </div>
+            )}
+
+            {availabilityResult && availabilityResult.is_available && (
+              <div className="alert alert--success" role="status" style={{ marginBottom: 16 }}>
+                <div>
+                  <strong>{availabilityResult.message}</strong>
+                  <p style={{ margin: '4px 0 0', fontSize: '0.88rem' }}>
+                    ניתן לאשר כעת את שמירת בקשת השריון (הבקשה תישמר בסטטוס PENDING_COMPLETION ללא נעילת רכב או חיוב).
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <form className="payment-form" onSubmit={handleCheckAvailability} noValidate>
+              <div className="reservation-form-section">
+                <h3 className="reservation-form-section__title">פרטי איסוף</h3>
+                <div className="form-field">
+                  <label className="form-field__label" htmlFor="pickupBranch">
+                    סניף איסוף
+                  </label>
+                  <select
+                    id="pickupBranch"
+                    className={`form-field__input ${fieldErrors.pickupBranchId ? 'vehicles-input--error' : ''}`}
+                    value={pickupBranchId}
+                    onChange={(e) => handlePickupBranchChange(e.target.value)}
+                    disabled={isBusy || Boolean(branchesError) || branches.length === 0}
+                  >
+                    <option value="">
+                      {isLoadingBranches ? 'טוען סניפים...' : 'בחר סניף איסוף...'}
+                    </option>
+                    {branches.map((branch) => (
+                      <option key={branch.id} value={branch.id}>
+                        {branch.name} — {branch.address}
+                      </option>
+                    ))}
+                  </select>
+                  {fieldErrors.pickupBranchId && (
+                    <span className="form-field__error">{fieldErrors.pickupBranchId}</span>
+                  )}
+                </div>
+
+                <div className="reservation-form-grid">
+                  <div className="form-field">
+                    <label className="form-field__label" htmlFor="pickupDate">
+                      תאריך איסוף
+                    </label>
+                    <input
+                      id="pickupDate"
+                      type="date"
+                      min={israelToday}
+                      className={`form-field__input form-field__input--ltr ${fieldErrors.pickupDate ? 'vehicles-input--error' : ''}`}
+                      value={pickupDate}
+                      onChange={(e) => {
+                        setPickupDate(e.target.value);
+                        clearFieldError('pickupDate');
+                        resetAvailabilityAndSubmitState();
+                      }}
+                      disabled={isBusy}
+                    />
+                    {fieldErrors.pickupDate && (
+                      <span className="form-field__error">{fieldErrors.pickupDate}</span>
+                    )}
+                  </div>
+
+                  <div className="form-field">
+                    <label className="form-field__label" htmlFor="pickupTime">
+                      שעת איסוף
+                    </label>
+                    <input
+                      id="pickupTime"
+                      type="time"
+                      className={`form-field__input form-field__input--ltr ${fieldErrors.pickupTime ? 'vehicles-input--error' : ''}`}
+                      value={pickupTime}
+                      onChange={(e) => {
+                        setPickupTime(e.target.value);
+                        clearFieldError('pickupTime');
+                        clearFieldError('pickupDate');
+                        resetAvailabilityAndSubmitState();
+                      }}
+                      disabled={isBusy}
+                    />
+                    {fieldErrors.pickupTime && (
+                      <span className="form-field__error">{fieldErrors.pickupTime}</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="reservation-form-section">
+                <h3 className="reservation-form-section__title">פרטי החזרה</h3>
+                <div className="form-field">
+                  <label className="form-field__label" htmlFor="returnBranch">
+                    סניף החזרה
+                  </label>
+                  <select
+                    id="returnBranch"
+                    className={`form-field__input ${fieldErrors.returnBranchId ? 'vehicles-input--error' : ''}`}
+                    value={returnBranchId}
+                    onChange={(e) => handleReturnBranchChange(e.target.value)}
+                    disabled={isBusy || Boolean(branchesError) || branches.length === 0}
+                  >
+                    <option value="">
+                      {isLoadingBranches ? 'טוען סניפים...' : 'בחר סניף החזרה...'}
+                    </option>
+                    {branches.map((branch) => (
+                      <option key={branch.id} value={branch.id}>
+                        {branch.name} — {branch.address}
+                      </option>
+                    ))}
+                  </select>
+                  {fieldErrors.returnBranchId && (
+                    <span className="form-field__error">{fieldErrors.returnBranchId}</span>
+                  )}
+                </div>
+
+                <div className="reservation-form-grid">
+                  <div className="form-field">
+                    <label className="form-field__label" htmlFor="returnDate">
+                      תאריך החזרה
+                    </label>
+                    <input
+                      id="returnDate"
+                      type="date"
+                      min={pickupDate || israelToday}
+                      className={`form-field__input form-field__input--ltr ${fieldErrors.returnDate ? 'vehicles-input--error' : ''}`}
+                      value={returnDate}
+                      onChange={(e) => {
+                        setReturnDate(e.target.value);
+                        clearFieldError('returnDate');
+                        resetAvailabilityAndSubmitState();
+                      }}
+                      disabled={isBusy}
+                    />
+                    {fieldErrors.returnDate && (
+                      <span className="form-field__error">{fieldErrors.returnDate}</span>
+                    )}
+                  </div>
+
+                  <div className="form-field">
+                    <label className="form-field__label" htmlFor="returnTime">
+                      שעת החזרה
+                    </label>
+                    <input
+                      id="returnTime"
+                      type="time"
+                      className={`form-field__input form-field__input--ltr ${fieldErrors.returnTime ? 'vehicles-input--error' : ''}`}
+                      value={returnTime}
+                      onChange={(e) => {
+                        setReturnTime(e.target.value);
+                        clearFieldError('returnTime');
+                        clearFieldError('returnDate');
+                        resetAvailabilityAndSubmitState();
+                      }}
+                      disabled={isBusy}
+                    />
+                    {fieldErrors.returnTime && (
+                      <span className="form-field__error">{fieldErrors.returnTime}</span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="reservation-modal__actions reservation-modal__actions--form">
+                {availabilityResult && availabilityResult.is_available ? (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={handleConfirmCreateReservation}
+                    disabled={isSubmittingReservation || isCheckingAvailability}
+                  >
+                    {isSubmittingReservation ? (
+                      <>
+                        <span className="spinner" aria-hidden="true" />
+                        שומר בקשת שריון...
+                      </>
+                    ) : (
+                      'אישור ושליחת בקשת שריון'
+                    )}
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={isBusy || Boolean(branchesError) || branches.length === 0}
+                  >
+                    {isCheckingAvailability ? (
+                      <>
+                        <span className="spinner" aria-hidden="true" />
+                        בודק זמינות...
+                      </>
+                    ) : (
+                      'המשך לבדיקת זמינות'
+                    )}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={onClose}
+                  disabled={isCheckingAvailability || isSubmittingReservation}
+                >
+                  חזרה לרשימת הרכבים
+                </button>
+              </div>
+            </form>
+          </>
         )}
-
-        {validatedSummary && (
-          <div className="alert alert--success" role="status" style={{ marginBottom: 16 }}>
-            <div>
-              <strong>
-                פרטי בקשת השריון מולאו בהצלחה (ולידציה ראשונית תקינה).
-              </strong>
-              <p style={{ margin: '6px 0 0' }}>
-                השלב הבא של בדיקת הזמינות מול השרת ושמירת הבקשה יתווסף בהמשך.
-              </p>
-              <p style={{ margin: '6px 0 0', fontSize: '0.88rem' }}>
-                איסוף: {validatedSummary.pickupBranchName} ({validatedSummary.pickupDate} {validatedSummary.pickupTime}) · החזרה: {validatedSummary.returnBranchName} ({validatedSummary.returnDate} {validatedSummary.returnTime})
-              </p>
-            </div>
-          </div>
-        )}
-
-        <form className="payment-form" onSubmit={handleSubmit} noValidate>
-          <div className="reservation-form-section">
-            <h3 className="reservation-form-section__title">פרטי איסוף</h3>
-            <div className="form-field">
-              <label className="form-field__label" htmlFor="pickupBranch">
-                סניף איסוף
-              </label>
-              <select
-                id="pickupBranch"
-                className={`form-field__input ${fieldErrors.pickupBranchId ? 'vehicles-input--error' : ''}`}
-                value={pickupBranchId}
-                onChange={(e) => handlePickupBranchChange(e.target.value)}
-              >
-                <option value="">בחר סניף איסוף...</option>
-                {branches.map((branch) => (
-                  <option key={branch.id} value={branch.id}>
-                    {branch.name} — {branch.address}
-                  </option>
-                ))}
-              </select>
-              {fieldErrors.pickupBranchId && (
-                <span className="form-field__error">{fieldErrors.pickupBranchId}</span>
-              )}
-            </div>
-
-            <div className="reservation-form-grid">
-              <div className="form-field">
-                <label className="form-field__label" htmlFor="pickupDate">
-                  תאריך איסוף
-                </label>
-                <input
-                  id="pickupDate"
-                  type="date"
-                  min={israelToday}
-                  className={`form-field__input form-field__input--ltr ${fieldErrors.pickupDate ? 'vehicles-input--error' : ''}`}
-                  value={pickupDate}
-                  onChange={(e) => {
-                    setPickupDate(e.target.value);
-                    clearFieldError('pickupDate');
-                    clearFeedback();
-                  }}
-                />
-                {fieldErrors.pickupDate && (
-                  <span className="form-field__error">{fieldErrors.pickupDate}</span>
-                )}
-              </div>
-
-              <div className="form-field">
-                <label className="form-field__label" htmlFor="pickupTime">
-                  שעת איסוף
-                </label>
-                <input
-                  id="pickupTime"
-                  type="time"
-                  className={`form-field__input form-field__input--ltr ${fieldErrors.pickupTime ? 'vehicles-input--error' : ''}`}
-                  value={pickupTime}
-                  onChange={(e) => {
-                    setPickupTime(e.target.value);
-                    clearFieldError('pickupTime');
-                    clearFieldError('pickupDate');
-                    clearFeedback();
-                  }}
-                />
-                {fieldErrors.pickupTime && (
-                  <span className="form-field__error">{fieldErrors.pickupTime}</span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="reservation-form-section">
-            <h3 className="reservation-form-section__title">פרטי החזרה</h3>
-            <div className="form-field">
-              <label className="form-field__label" htmlFor="returnBranch">
-                סניף החזרה
-              </label>
-              <select
-                id="returnBranch"
-                className={`form-field__input ${fieldErrors.returnBranchId ? 'vehicles-input--error' : ''}`}
-                value={returnBranchId}
-                onChange={(e) => handleReturnBranchChange(e.target.value)}
-              >
-                <option value="">בחר סניף החזרה...</option>
-                {branches.map((branch) => (
-                  <option key={branch.id} value={branch.id}>
-                    {branch.name} — {branch.address}
-                  </option>
-                ))}
-              </select>
-              {fieldErrors.returnBranchId && (
-                <span className="form-field__error">{fieldErrors.returnBranchId}</span>
-              )}
-            </div>
-
-            <div className="reservation-form-grid">
-              <div className="form-field">
-                <label className="form-field__label" htmlFor="returnDate">
-                  תאריך החזרה
-                </label>
-                <input
-                  id="returnDate"
-                  type="date"
-                  min={pickupDate || israelToday}
-                  className={`form-field__input form-field__input--ltr ${fieldErrors.returnDate ? 'vehicles-input--error' : ''}`}
-                  value={returnDate}
-                  onChange={(e) => {
-                    setReturnDate(e.target.value);
-                    clearFieldError('returnDate');
-                    clearFeedback();
-                  }}
-                />
-                {fieldErrors.returnDate && (
-                  <span className="form-field__error">{fieldErrors.returnDate}</span>
-                )}
-              </div>
-
-              <div className="form-field">
-                <label className="form-field__label" htmlFor="returnTime">
-                  שעת החזרה
-                </label>
-                <input
-                  id="returnTime"
-                  type="time"
-                  className={`form-field__input form-field__input--ltr ${fieldErrors.returnTime ? 'vehicles-input--error' : ''}`}
-                  value={returnTime}
-                  onChange={(e) => {
-                    setReturnTime(e.target.value);
-                    clearFieldError('returnTime');
-                    clearFieldError('returnDate');
-                    clearFeedback();
-                  }}
-                />
-                {fieldErrors.returnTime && (
-                  <span className="form-field__error">{fieldErrors.returnTime}</span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          <div className="reservation-modal__actions reservation-modal__actions--form">
-            <button type="submit" className="btn btn-primary">
-              המשך
-            </button>
-            <button type="button" className="btn btn-secondary" onClick={onClose}>
-              חזרה לרשימת הרכבים
-            </button>
-          </div>
-        </form>
       </div>
     </div>
   );
