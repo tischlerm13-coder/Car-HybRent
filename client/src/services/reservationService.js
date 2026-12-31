@@ -148,3 +148,50 @@ export async function createReservationRequest(authToken, payload) {
     'שמירת בקשת השריון נכשלה'
   );
 }
+
+/**
+ * שליפת פירוט מחיר מלא מהשרת עבור רכב וטווח תאריכים/שעות.
+ */
+export async function fetchPriceBreakdown(
+  authToken,
+  { vehicleId, startDatetime, endDatetime }
+) {
+  if (!authToken) {
+    throw createApiError('נדרשת התחברות לחישוב פירוט המחיר', 401);
+  }
+
+  return requestJson(
+    `${SERVER_URL}/api/reservations/price-breakdown`,
+    {
+      method: 'POST',
+      headers: buildAuthHeaders(authToken, true),
+      body: JSON.stringify({
+        vehicle_id: String(vehicleId || '').trim(),
+        start_datetime: String(startDatetime || '').trim(),
+        end_datetime: String(endDatetime || '').trim(),
+      }),
+    },
+    'לא ניתן לחשב את פירוט המחיר כעת'
+  );
+}
+
+/**
+ * אישור תנאי התמחור עבור בקשת שריון קיימת בצד השרת.
+ */
+export async function confirmReservationTerms(authToken, reservationId, termsAccepted) {
+  if (!authToken) {
+    throw createApiError('נדרשת התחברות לאישור תנאי התמחור', 401);
+  }
+
+  return requestJson(
+    `${SERVER_URL}/api/reservations/${encodeURIComponent(String(reservationId || '').trim())}/confirm-terms`,
+    {
+      method: 'POST',
+      headers: buildAuthHeaders(authToken, true),
+      body: JSON.stringify({
+        terms_accepted: Boolean(termsAccepted),
+      }),
+    },
+    'אישור תנאי התמחור נכשל'
+  );
+}
