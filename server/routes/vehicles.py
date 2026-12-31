@@ -9,8 +9,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from supabase import Client
 
 from services.vehicle_search_service import (
+    InvalidDateTimeRangeError,
     InvalidManufacturerQueryError,
     list_vehicle_manufacturers,
+    search_available_vehicles_by_datetime,
     search_vehicles_by_manufacturer,
 )
 
@@ -57,6 +59,11 @@ def _handle_supabase_error(exc: APIError) -> HTTPException:
         or "PGRST205" in message
         or "42P01" in message
     ):
+        if "reservations" in message and TABLE_NAME not in message:
+            return HTTPException(
+                status_code=503,
+                detail="טבלת reservations עדיין לא נוצרה ב-Supabase. יש להריץ את server/sql/create_reservations.sql.",
+            )
         if CATEGORIES_TABLE_NAME in message and TABLE_NAME not in message:
             return HTTPException(
                 status_code=503,
@@ -163,6 +170,29 @@ def create_vehicles_router(supabase: Client, get_current_user) -> APIRouter:
         try:
             return search_vehicles_by_manufacturer(supabase, manufacturer)
         except InvalidManufacturerQueryError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except APIError as exc:
+            raise _handle_supabase_error(exc) from exc
+
+    @router.get("/search-by-datetime", response_model=list[VehicleResponse])
+    def search_vehicles_by_datetime_route(
+        start_datetime: Optional[str] = Query(
+            default=None,
+            description="מועד התחלת השכירות בפורמט ISO (לדוגמה 2027-01-10T10:00:00)",
+        ),
+        end_datetime: Optional[str] = Query(
+            default=None,
+            description="מועד סיום השכירות בפורמט ISO (לדוגמה 2027-01-12T14:00:00)",
+        ),
+        current_user: dict = Depends(get_current_user),
+    ):
+        try:
+            return search_available_vehicles_by_datetime(
+                supabase=supabase,
+                start_datetime=start_datetime,
+                end_datetime=end_datetime,
+            )
+        except InvalidDateTimeRangeError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except APIError as exc:
             raise _handle_supabase_error(exc) from exc
