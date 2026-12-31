@@ -54,10 +54,15 @@ def _ilike_pattern_to_regex(pattern: str) -> re.Pattern:
 class FakeVehiclesTable:
     def __init__(self, rows):
         self._rows = rows
+        self._in_filters = []
         self._ilike_filter = None
         self._orders = []
 
     def select(self, _columns: str):
+        return self
+
+    def in_(self, column: str, values):
+        self._in_filters.append((column, set(values)))
         return self
 
     def ilike(self, column: str, pattern: str):
@@ -70,6 +75,8 @@ class FakeVehiclesTable:
 
     def execute(self):
         rows = [dict(r) for r in self._rows]
+        for col, allowed in self._in_filters:
+            rows = [r for r in rows if r.get(col) in allowed]
         if self._ilike_filter:
             col, regex = self._ilike_filter
             rows = [
@@ -109,6 +116,7 @@ def _sample_vehicles():
         ("1000005", "Tesla", "Model Y", 2024, "electric", "station_based", "rented"),
         ("1000006", "Mitsubishi", "Outlander PHEV", 2024, "plug_in_hybrid", "hybrid", "available"),
         ("1000007", "Mitsubishi", "Space Star", 2023, "gasoline", "station_based", "maintenance"),
+        ("1000008", "Smart", "Fortwo EQ", 2024, "electric", "free_floating", "available"),
     ]
     return [
         {
@@ -132,16 +140,18 @@ class TestVehicleManufacturerSearchService(unittest.TestCase):
     def setUp(self):
         self.sb = FakeVehiclesSupabase(_sample_vehicles())
 
-    def test_list_manufacturers_deduplicated_and_counted(self):
+    def test_list_manufacturers_deduplicated_counted_and_excludes_free_floating(self):
         manufacturers = list_vehicle_manufacturers(self.sb)
         self.assertEqual(
             manufacturers,
             [
                 {"manufacturer": "Mitsubishi", "vehicle_count": 2},
-                {"manufacturer": "Tesla", "vehicle_count": 2},
+                {"manufacturer": "Tesla", "vehicle_count": 1},
                 {"manufacturer": "Toyota", "vehicle_count": 3},
             ],
         )
+        # יצרן שכל רכביו הם free_floating (Smart) אינו מוצג כלל ברשימת היצרנים
+        self.assertFalse(any(item["manufacturer"] == "Smart" for item in manufacturers))
 
     def test_list_manufacturers_when_empty(self):
         empty_sb = FakeVehiclesSupabase([])
@@ -154,22 +164,36 @@ class TestVehicleManufacturerSearchService(unittest.TestCase):
             [{"manufacturer": "Kia", "vehicle_count": 2}],
         )
 
-    def test_search_by_full_manufacturer_case_insensitive(self):
+    def test_search_by_full_manufacturer_case_insensitive_excludes_free_floating(self):
         results = search_vehicles_by_manufacturer(self.sb, "tesla")
-        self.assertEqual(len(results), 2)
-        self.assertTrue(all(v["make"] == "Tesla" for v in results))
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["make"], "Tesla")
+        self.assertEqual(results[0]["model"], "Model Y")
+        self.assertEqual(results[0]["rental_model"], "station_based")
 
         toyota_results = search_vehicles_by_manufacturer(self.sb, "  TOYOTA ")
         self.assertEqual(len(toyota_results), 3)
+        self.assertEqual(
+            {v["rental_model"] for v in toyota_results},
+            {"hybrid", "station_based"},
+        )
 
-    def test_search_by_partial_manufacturer_name(self):
+        # יצרן עם רכבי free_floating בלבד אינו מוחזר בחיפוש לפי יצרן
+        self.assertEqual(search_vehicles_by_manufacturer(self.sb, "Smart"), [])
+
+    def test_search_by_partial_manufacturer_name_excludes_free_floating(self):
         results = search_vehicles_by_manufacturer(self.sb, "tes")
-        self.assertEqual(len(results), 2)
-        self.assertEqual([v["model"] for v in results], ["Model 3", "Model Y"])
+        self.assertEqual(len(results), 1)
+        self.assertEqual([v["model"] for v in results], ["Model Y"])
+        self.assertTrue(all(v["rental_model"] != "free_floating" for v in results))
 
         mitsu_results = search_vehicles_by_manufacturer(self.sb, "subi")
         self.assertEqual(len(mitsu_results), 2)
         self.assertTrue(all(v["make"] == "Mitsubishi" for v in mitsu_results))
+        self.assertEqual(
+            {v["rental_model"] for v in mitsu_results},
+            {"hybrid", "station_based"},
+        )
 
     def test_search_with_no_matching_results_returns_empty_list(self):
         self.assertEqual(search_vehicles_by_manufacturer(self.sb, "Hyundai"), [])
@@ -207,7 +231,7 @@ class TestVehicleManufacturerApiEndpoints(unittest.TestCase):
             resp.json(),
             [
                 {"manufacturer": "Mitsubishi", "vehicle_count": 2},
-                {"manufacturer": "Tesla", "vehicle_count": 2},
+                {"manufacturer": "Tesla", "vehicle_count": 1},
                 {"manufacturer": "Toyota", "vehicle_count": 3},
             ],
         )
@@ -216,10 +240,22 @@ class TestVehicleManufacturerApiEndpoints(unittest.TestCase):
         resp_full = self.client.get("/api/vehicles/search", params={"manufacturer": "Toyota"})
         self.assertEqual(resp_full.status_code, 200)
         self.assertEqual(len(resp_full.json()), 3)
+        self.assertEqual(
+            {item["rental_model"] for item in resp_full.json()},
+            {"hybrid", "station_based"},
+        )
 
         resp_partial = self.client.get("/api/vehicles/search", params={"manufacturer": "tes"})
         self.assertEqual(resp_partial.status_code, 200)
-        self.assertEqual(len(resp_partial.json()), 2)
+        self.assertEqual(len(resp_partial.json()), 1)
+        self.assertEqual(resp_partial.json()[0]["model"], "Model Y")
+        self.assertEqual(resp_partial.json()[0]["rental_model"], "station_based")
+
+        resp_free_floating_only = self.client.get(
+            "/api/vehicles/search", params={"manufacturer": "Smart"}
+        )
+        self.assertEqual(resp_free_floating_only.status_code, 200)
+        self.assertEqual(resp_free_floating_only.json(), [])
 
         resp_none = self.client.get("/api/vehicles/search", params={"manufacturer": "Mazda"})
         self.assertEqual(resp_none.status_code, 200)
