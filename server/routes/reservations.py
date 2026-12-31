@@ -24,8 +24,26 @@ REASON_TO_HTTP_STATUS = {
 
 
 def _handle_supabase_error(exc: APIError) -> HTTPException:
-    code = getattr(exc, "code", None)
+    code = str(getattr(exc, "code", None) or "").upper()
     message = str(exc)
+    message_lower = message.lower()
+
+    if (
+        code == "23P01"
+        or "23p01" in message_lower
+        or "excl_reservations_no_overlap_blocking" in message_lower
+        or "exclusion constraint" in message_lower
+    ):
+        return HTTPException(
+            status_code=409,
+            detail="הרכב אינו זמין בטווח התאריכים והשעות המבוקש (נמצאה הזמנה חופפת)",
+        )
+
+    if code == "23514" or "chk_reservations_end_after_start" in message_lower:
+        return HTTPException(
+            status_code=400,
+            detail="מועד ההחזרה חייב להיות מאוחר ממועד ההתחלה",
+        )
 
     if (
         code in {"PGRST205", "42P01"}
