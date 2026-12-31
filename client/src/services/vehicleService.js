@@ -66,11 +66,11 @@ export function normalizeLicensePlate(rawPlate) {
 }
 
 /**
- * בונה את גוף הבקשה עם 7 השדות המותרים בלבד (ללא id, status, created_at או updated_at),
- * בהתאם ל-extra="forbid" בשרת.
+ * בונה את גוף הבקשה עם 7 השדות המותרים (ללא id, status, created_at או updated_at),
+ * ותומך אופציונלית ב-home_branch_id ו-activity_zone_id אם נבחרו.
  */
 function buildVehiclePayload(payload) {
-  return {
+  const body = {
     license_plate: normalizeLicensePlate(payload.license_plate),
     make: String(payload.make ?? '').trim(),
     model: String(payload.model ?? '').trim(),
@@ -79,6 +79,18 @@ function buildVehiclePayload(payload) {
     propulsion_type: String(payload.propulsion_type ?? '').trim(),
     rental_model: String(payload.rental_model ?? '').trim(),
   };
+
+  const homeBranchId = String(payload.home_branch_id ?? '').trim();
+  const activityZoneId = String(payload.activity_zone_id ?? '').trim();
+
+  if (homeBranchId) {
+    body.home_branch_id = homeBranchId;
+  }
+  if (activityZoneId) {
+    body.activity_zone_id = activityZoneId;
+  }
+
+  return body;
 }
 
 async function requestJson(url, options, fallbackErrorMessage) {
@@ -134,6 +146,30 @@ export async function createVehicle(authToken, payload) {
       body: JSON.stringify(buildVehiclePayload(payload)),
     },
     'קליטת הרכב נכשלה'
+  );
+}
+
+/**
+ * עדכון שיוך תחנת אם / אזור פעילות עירוני עבור רכב קיים.
+ */
+export async function updateVehicleAssignment(authToken, vehicleId, { home_branch_id, activity_zone_id }) {
+  if (!authToken) {
+    throw createApiError('נדרשת התחברות לעדכון שיוך הרכב', 401);
+  }
+
+  const body = {
+    home_branch_id: home_branch_id ? String(home_branch_id).trim() : null,
+    activity_zone_id: activity_zone_id ? String(activity_zone_id).trim() : null,
+  };
+
+  return requestJson(
+    `${SERVER_URL}${BASE_PATH}/${encodeURIComponent(vehicleId)}/assignment`,
+    {
+      method: 'PATCH',
+      headers: buildAuthHeaders(authToken, true),
+      body: JSON.stringify(body),
+    },
+    'עדכון שיוך הרכב נכשל'
   );
 }
 
