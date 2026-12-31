@@ -18,11 +18,15 @@ from services.vehicle_search_service import (
 
 TABLE_NAME = "vehicles"
 CATEGORIES_TABLE_NAME = "vehicle_categories"
+BRANCHES_TABLE_NAME = "branches"
+ACTIVITY_ZONES_TABLE_NAME = "activity_zones"
 SELECT_COLUMNS = (
     "id, license_plate, make, model, year, category_id, "
-    "propulsion_type, rental_model, status, created_at, updated_at"
+    "propulsion_type, rental_model, status, home_branch_id, activity_zone_id, "
+    "created_at, updated_at"
 )
 DEFAULT_STATUS = "preparing"
+ASSIGNABLE_STATUSES = {"available", "preparing"}
 MIN_YEAR = 1990
 MAX_TEXT_LENGTH = 100
 LICENSE_PLATE_REGEX = re.compile(r"^[0-9]{7,8}$")
@@ -36,6 +40,13 @@ def _get_max_allowed_year() -> int:
     return datetime.now(timezone.utc).year + 1
 
 
+def _validate_uuid(value: str) -> str:
+    try:
+        return str(UUID(value))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="מזהה הרכב אינו תקין") from exc
+
+
 def _handle_supabase_error(exc: APIError) -> HTTPException:
     code = getattr(exc, "code", None)
     message = str(exc)
@@ -47,9 +58,35 @@ def _handle_supabase_error(exc: APIError) -> HTTPException:
         )
 
     if code == "23503" or "23503" in message or "foreign key constraint" in message:
+        if "home_branch_id" in message or BRANCHES_TABLE_NAME in message:
+            return HTTPException(
+                status_code=404,
+                detail="תחנת האם שנבחרה לא נמצאה במערכת",
+            )
+        if "activity_zone_id" in message or ACTIVITY_ZONES_TABLE_NAME in message:
+            return HTTPException(
+                status_code=404,
+                detail="אזור הפעילות שנבחר לא נמצא במערכת",
+            )
         return HTTPException(
             status_code=404,
             detail="קטגוריית הרכב שנבחרה לא נמצאה במערכת",
+        )
+
+    if code == "23514" or "23514" in message or "chk_vehicles_location_assignment_by_rental_model" in message:
+        return HTTPException(
+            status_code=422,
+            detail="שיוך תחנת אם / אזור פעילות אינו תואם למודל ההשכרה של הרכב",
+        )
+
+    if (
+        code in {"42703", "PGRST204"}
+        or "home_branch_id" in message
+        or "activity_zone_id" in message
+    ) and ("does not exist" in message or "Could not find" in message or code in {"42703", "PGRST204"}):
+        return HTTPException(
+            status_code=503,
+            detail="עמודות השיוך home_branch_id/activity_zone_id עדיין לא נוספו לטבלת vehicles. יש להריץ את server/sql/alter_vehicles_add_location_assignment.sql.",
         )
 
     if (
@@ -64,6 +101,16 @@ def _handle_supabase_error(exc: APIError) -> HTTPException:
                 status_code=503,
                 detail="טבלת reservations עדיין לא נוצרה ב-Supabase. יש להריץ את server/sql/create_reservations.sql.",
             )
+        if BRANCHES_TABLE_NAME in message and TABLE_NAME not in message:
+            return HTTPException(
+                status_code=503,
+                detail="טבלת branches עדיין לא נוצרה ב-Supabase. יש להריץ את server/sql/create_branches.sql.",
+            )
+        if ACTIVITY_ZONES_TABLE_NAME in message and TABLE_NAME not in message:
+            return HTTPException(
+                status_code=503,
+                detail="טבלת activity_zones עדיין לא נוצרה ב-Supabase. יש להריץ את server/sql/create_activity_zones.sql.",
+            )
         if CATEGORIES_TABLE_NAME in message and TABLE_NAME not in message:
             return HTTPException(
                 status_code=503,
@@ -77,10 +124,104 @@ def _handle_supabase_error(exc: APIError) -> HTTPException:
     if code == "42501" or "42501" in message or "permission denied for table" in message:
         return HTTPException(
             status_code=503,
-            detail="חסרות הרשאות PostgreSQL עבור service_role על טבלאות הרכבים/קטגוריות. יש לוודא שמפתח השרת הוא service_role ולהריץ GRANT ב-Supabase SQL Editor.",
+            detail="חסרות הרשאות PostgreSQL עבור service_role על טבלאות הרכבים/קטגוריות/סניפים/אזורים. יש לוודא שמפתח השרת הוא service_role ולהריץ GRANT ב-Supabase SQL Editor.",
         )
 
     return HTTPException(status_code=500, detail="אירעה שגיאה בעבודה מול מסד הנתונים")
+
+
+def _ensure_active_branch(supabase: Client, branch_id: str) -> None:
+    result = (
+        supabase.table(BRANCHES_TABLE_NAME)
+        .select("id, is_active")
+        .eq("id", branch_id)
+        .execute()
+    )
+    if not result.data:
+        raise HTTPException(
+            status_code=404,
+            detail="תחנת האם שנבחרה לא נמצאה במערכת",
+        )
+    if not result.data[0].get("is_active"):
+        raise HTTPException(
+            status_code=400,
+            detail="תחנת האם שנבחרה אינה פעילה ולא ניתן לשייך אליה רכב",
+        )
+
+
+def _ensure_active_activity_zone(supabase: Client, zone_id: str) -> None:
+    result = (
+        supabase.table(ACTIVITY_ZONES_TABLE_NAME)
+        .select("id, is_active")
+        .eq("id", zone_id)
+        .execute()
+    )
+    if not result.data:
+        raise HTTPException(
+            status_code=404,
+            detail="אזור הפעילות שנבחר לא נמצא במערכת",
+        )
+    if not result.data[0].get("is_active"):
+        raise HTTPException(
+            status_code=400,
+            detail="אזור הפעילות שנבחר אינו פעיל ולא ניתן לשייך אליו רכב",
+        )
+
+
+def _validate_and_resolve_assignment(
+    supabase: Client,
+    rental_model: str,
+    home_branch_id: Optional[UUID],
+    activity_zone_id: Optional[UUID],
+    allow_empty: bool = False,
+) -> dict:
+    """מאמת התאמה בין שיוך המיקום לבין מודל ההשכרה וקיום/פעילות הסניף והאזור."""
+    if allow_empty and home_branch_id is None and activity_zone_id is None:
+        return {"home_branch_id": None, "activity_zone_id": None}
+
+    if rental_model == "station_based":
+        if activity_zone_id is not None:
+            raise HTTPException(
+                status_code=422,
+                detail="לרכב במודל תחנה קבועה (station_based) לא ניתן לשייך אזור פעילות",
+            )
+        if home_branch_id is None:
+            raise HTTPException(
+                status_code=422,
+                detail="לרכב במודל תחנה קבועה (station_based) חובה לבחור תחנת אם",
+            )
+        branch_id_str = str(home_branch_id)
+        _ensure_active_branch(supabase, branch_id_str)
+        return {"home_branch_id": branch_id_str, "activity_zone_id": None}
+
+    if rental_model == "free_floating":
+        if home_branch_id is not None:
+            raise HTTPException(
+                status_code=422,
+                detail="לרכב במודל השכרת רחוב (free_floating) לא ניתן לשייך תחנת אם",
+            )
+        if activity_zone_id is None:
+            raise HTTPException(
+                status_code=422,
+                detail="לרכב במודל השכרת רחוב (free_floating) חובה לבחור אזור פעילות",
+            )
+        zone_id_str = str(activity_zone_id)
+        _ensure_active_activity_zone(supabase, zone_id_str)
+        return {"home_branch_id": None, "activity_zone_id": zone_id_str}
+
+    if rental_model == "hybrid":
+        if home_branch_id is None or activity_zone_id is None:
+            raise HTTPException(
+                status_code=422,
+                detail="לרכב במודל היברידי (hybrid) חובה לשייך גם תחנת אם וגם אזור פעילות",
+            )
+        branch_id_str = str(home_branch_id)
+        zone_id_str = str(activity_zone_id)
+        _ensure_active_branch(supabase, branch_id_str)
+        _ensure_active_activity_zone(supabase, zone_id_str)
+        return {"home_branch_id": branch_id_str, "activity_zone_id": zone_id_str}
+
+    raise HTTPException(status_code=422, detail="מודל ההשכרה של הרכב אינו תקין")
 
 
 class VehicleCreate(BaseModel):
@@ -94,6 +235,8 @@ class VehicleCreate(BaseModel):
     category_id: UUID
     propulsion_type: PropulsionType = Field(..., examples=["hybrid"])
     rental_model: RentalModel = Field(..., examples=["hybrid"])
+    home_branch_id: Optional[UUID] = None
+    activity_zone_id: Optional[UUID] = None
 
     @field_validator("license_plate", mode="before")
     @classmethod
@@ -130,6 +273,13 @@ class VehicleCreate(BaseModel):
         return value
 
 
+class VehicleAssignmentUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    home_branch_id: Optional[UUID] = None
+    activity_zone_id: Optional[UUID] = None
+
+
 class VehicleResponse(BaseModel):
     id: UUID
     license_plate: str
@@ -140,6 +290,8 @@ class VehicleResponse(BaseModel):
     propulsion_type: PropulsionType
     rental_model: RentalModel
     status: VehicleStatus
+    home_branch_id: Optional[UUID] = None
+    activity_zone_id: Optional[UUID] = None
     created_at: datetime
     updated_at: datetime
 
@@ -245,6 +397,15 @@ def create_vehicles_router(supabase: Client, get_current_user) -> APIRouter:
                     detail="קטגוריית הרכב שנבחרה לא נמצאה במערכת",
                 )
 
+            # תמיכה אופציונלית בשיוך תחנת אם / אזור פעילות בעת קליטת הרכב (בלי לשבור קריאות ללא שדות אלו)
+            assignment = _validate_and_resolve_assignment(
+                supabase=supabase,
+                rental_model=payload.rental_model,
+                home_branch_id=payload.home_branch_id,
+                activity_zone_id=payload.activity_zone_id,
+                allow_empty=True,
+            )
+
             insert_data = {
                 "license_plate": payload.license_plate,
                 "make": payload.make,
@@ -254,11 +415,60 @@ def create_vehicles_router(supabase: Client, get_current_user) -> APIRouter:
                 "propulsion_type": payload.propulsion_type,
                 "rental_model": payload.rental_model,
                 "status": DEFAULT_STATUS,
+                **assignment,
             }
             created = supabase.table(TABLE_NAME).insert(insert_data).execute()
             if not created.data:
                 raise HTTPException(status_code=500, detail="אירעה שגיאה בקליטת הרכב")
             return created.data[0]
+        except APIError as exc:
+            raise _handle_supabase_error(exc) from exc
+
+    @router.patch("/{vehicle_id}/assignment", response_model=VehicleResponse)
+    def update_vehicle_assignment(
+        vehicle_id: str,
+        payload: VehicleAssignmentUpdate,
+        current_user: dict = Depends(get_current_user),
+    ):
+        # TODO: להגביל שיוך ושינוי שיוך רכבים לתפקיד מנהל (Admin) כשמערכת התפקידים תמומש
+        vehicle_uuid = _validate_uuid(vehicle_id)
+        try:
+            existing = (
+                supabase.table(TABLE_NAME)
+                .select(SELECT_COLUMNS)
+                .eq("id", vehicle_uuid)
+                .execute()
+            )
+            if not existing.data:
+                raise HTTPException(status_code=404, detail="הרכב המבוקש לא נמצא במערכת")
+
+            vehicle = existing.data[0]
+            if vehicle.get("status") not in ASSIGNABLE_STATUSES:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"לא ניתן לבצע או לשנות שיוך לרכב בסטטוס '{vehicle.get('status')}' "
+                        "(ניתן לשייך רק רכב בסטטוס 'available' או 'preparing')"
+                    ),
+                )
+
+            assignment = _validate_and_resolve_assignment(
+                supabase=supabase,
+                rental_model=vehicle["rental_model"],
+                home_branch_id=payload.home_branch_id,
+                activity_zone_id=payload.activity_zone_id,
+                allow_empty=False,
+            )
+
+            updated = (
+                supabase.table(TABLE_NAME)
+                .update(assignment)
+                .eq("id", vehicle_uuid)
+                .execute()
+            )
+            if not updated.data:
+                raise HTTPException(status_code=404, detail="הרכב המבוקש לא נמצא במערכת")
+            return updated.data[0]
         except APIError as exc:
             raise _handle_supabase_error(exc) from exc
 
