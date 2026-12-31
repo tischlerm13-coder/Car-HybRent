@@ -345,6 +345,32 @@ class TestVehicleDateTimeSearch(unittest.TestCase):
         with self.assertRaises(InvalidDateTimeRangeError):
             validate_search_datetime_range("2027-01-10T08:59", "2027-01-10T12:00", now=self.now)
 
+    def test_free_floating_excluded_while_station_based_and_hybrid_included(self):
+        v_ff = _make_vehicle("Smart", "EQ", 2025, "available", "free_floating")
+        v_sb = _make_vehicle("Mazda", "CX-5", 2025, "available", "station_based")
+        v_hy = _make_vehicle("Toyota", "Prius", 2025, "available", "hybrid")
+
+        sb_isolated = FakeSearchSupabase(vehicles=[v_ff, v_sb, v_hy], reservations=[])
+        isolated_app = FastAPI()
+        isolated_app.include_router(
+            create_vehicles_router(sb_isolated, lambda: {"id": 1, "email": "customer@example.com"})
+        )
+        isolated_client = TestClient(isolated_app)
+
+        with patch("services.vehicle_search_service.get_jerusalem_now", return_value=self.now):
+            resp = isolated_client.get(
+                "/api/vehicles/search-by-datetime",
+                params={
+                    "start_datetime": self.req_start.isoformat(),
+                    "end_datetime": self.req_end.isoformat(),
+                },
+            )
+
+        self.assertEqual(resp.status_code, 200)
+        returned_ids = {item["id"] for item in resp.json()}
+        self.assertEqual(returned_ids, {v_sb["id"], v_hy["id"]})
+        self.assertNotIn(v_ff["id"], returned_ids)
+
 
 if __name__ == "__main__":
     unittest.main()

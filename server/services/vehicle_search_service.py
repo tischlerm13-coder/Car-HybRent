@@ -64,6 +64,11 @@ def validate_manufacturer_query(manufacturer: Optional[str]) -> str:
     return cleaned
 
 
+def is_reservable_rental_model(vehicle: Dict[str, Any]) -> bool:
+    """בודק שמודל ההשכרה של הרכב מותר בחיפוש לשריון (station_based או hybrid, ללא free_floating)."""
+    return vehicle.get("rental_model") in STATION_RENTAL_MODELS
+
+
 def aggregate_manufacturers(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
     מאחד יצרנים ללא כפילויות (כולל הבדלי רווחים או אותיות גדולות/קטנות)
@@ -72,6 +77,8 @@ def aggregate_manufacturers(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     grouped: Dict[str, Dict[str, Any]] = {}
 
     for row in rows:
+        if "rental_model" in row and not is_reservable_rental_model(row):
+            continue
         raw_make = row.get("make")
         if not isinstance(raw_make, str):
             continue
@@ -92,8 +99,13 @@ def aggregate_manufacturers(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 def list_vehicle_manufacturers(supabase: Client) -> List[Dict[str, Any]]:
-    """שולף את כל היצרנים הקיימים בטבלת vehicles ללא כפילויות ועם כמות רכבים לכל יצרן."""
-    result = supabase.table(VEHICLES_TABLE_NAME).select("make").execute()
+    """שולף את כל היצרנים של רכבים המתאימים לשריון (ללא free_floating) ללא כפילויות ועם כמות רכבים."""
+    result = (
+        supabase.table(VEHICLES_TABLE_NAME)
+        .select("make")
+        .in_("rental_model", list(STATION_RENTAL_MODELS))
+        .execute()
+    )
     return aggregate_manufacturers(result.data or [])
 
 
@@ -101,20 +113,21 @@ def search_vehicles_by_manufacturer(
     supabase: Client,
     manufacturer: Optional[str],
 ) -> List[Dict[str, Any]]:
-    """מחפש רכבים לפי שם יצרן (התאמה מלאה או חלקית, ללא תלות באותיות גדולות/קטנות)."""
+    """מחפש רכבים המתאימים לשריון (station_based ו-hybrid בלבד, ללא free_floating) לפי שם יצרן."""
     cleaned = validate_manufacturer_query(manufacturer)
     pattern = f"%{escape_like(cleaned)}%"
 
     result = (
         supabase.table(VEHICLES_TABLE_NAME)
         .select(VEHICLE_SELECT_COLUMNS)
+        .in_("rental_model", list(STATION_RENTAL_MODELS))
         .ilike("make", pattern)
         .order("make")
         .order("model")
         .order("year", desc=True)
         .execute()
     )
-    return result.data or []
+    return [vehicle for vehicle in (result.data or []) if is_reservable_rental_model(vehicle)]
 
 
 def _parse_required_datetime(raw_value: Optional[str], field_label: str) -> datetime:
