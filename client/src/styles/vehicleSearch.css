@@ -1,9 +1,58 @@
-/* עיצוב מסך חיפוש רכב לפי יצרן — תואם לשפת העיצוב ב-app.css וב-vehicles.css */
+/* עיצוב מסך חיפוש רכב (לפי זמן שכירות ולפי יצרן) — תואם לשפת העיצוב ב-app.css וב-vehicles.css */
+
+.vehicle-search-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background-color: var(--bg-muted);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 5px;
+  margin-bottom: 18px;
+}
+
+.vehicle-search-tab {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.94rem;
+  font-weight: 600;
+  padding: 9px 16px;
+  border-radius: 9px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.vehicle-search-tab:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.vehicle-search-tab--active {
+  background-color: var(--bg-surface);
+  color: var(--brand-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.vehicle-search-tab:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+}
 
 .vehicle-search-form {
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+
+.vehicle-datetime-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.vehicle-search-actions--datetime {
+  margin-top: 2px;
 }
 
 .vehicle-search-controls {
@@ -347,6 +396,22 @@
 }
 
 @media (max-width: 700px) {
+  .vehicle-search-tabs {
+    display: flex;
+    width: 100%;
+  }
+
+  .vehicle-search-tab {
+    flex: 1;
+    text-align: center;
+    padding: 9px 10px;
+    font-size: 0.88rem;
+  }
+
+  .vehicle-datetime-grid {
+    grid-template-columns: 1fr;
+  }
+
   .reservation-modal {
     padding: 18px;
   }
