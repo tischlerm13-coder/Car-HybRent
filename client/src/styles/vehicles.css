@@ -104,7 +104,7 @@
 .vehicles-table {
   width: 100%;
   border-collapse: collapse;
-  min-width: 780px;
+  min-width: 980px;
   background-color: var(--bg-surface);
 }
 
@@ -195,6 +195,173 @@
   border: 1px solid #cbd5e1;
 }
 
+.vehicles-optional-section {
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-muted);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.vehicles-optional-section__title {
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.vehicles-assignment-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 170px;
+}
+
+.vehicles-assignment-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.86rem;
+  line-height: 1.35;
+}
+
+.vehicles-assignment-tag {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.vehicles-assignment-empty {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.vehicles-assignment-inactive {
+  color: #92400e;
+  font-weight: 600;
+}
+
+.vehicles-table__actions-col {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.vehicles-row-action {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.vehicles-lock-hint {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* חלונית שיוך / שינוי שיוך מיקום לרכב */
+.vehicles-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background-color: rgba(15, 23, 42, 0.55);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  z-index: 50;
+}
+
+.vehicles-modal {
+  width: 100%;
+  max-width: 560px;
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  padding: 24px;
+}
+
+.vehicles-modal__header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.vehicles-modal__title {
+  margin: 0;
+  font-size: 1.18rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.vehicles-modal__subtitle {
+  margin: 4px 0 0;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.vehicles-modal__close {
+  padding: 4px 8px;
+  font-size: 0.95rem;
+}
+
+.vehicles-modal-summary {
+  background-color: var(--bg-muted);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vehicles-modal-summary__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.vehicles-modal-summary__name {
+  display: block;
+  font-size: 1.02rem;
+  color: var(--text-primary);
+}
+
+.vehicles-modal-summary__year {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.vehicles-modal-summary__chips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.vehicles-modal-summary__chips > span:not(.vehicles-status-badge) {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+
+.vehicles-modal__actions {
+  margin-top: 6px;
+}
+
 .btn-sm {
   padding: 6px 12px;
   font-size: 0.85rem;
@@ -216,5 +383,13 @@
   .vehicles-table th,
   .vehicles-table td {
     padding: 10px 12px;
+  }
+
+  .vehicles-modal {
+    padding: 18px;
+  }
+
+  .vehicles-modal__actions .btn {
+    flex: 1;
   }
 }
