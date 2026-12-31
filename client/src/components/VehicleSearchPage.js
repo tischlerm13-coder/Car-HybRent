@@ -50,6 +50,22 @@ function formatDateDisplay(dateStr) {
   return `${parts[2]}/${parts[1]}/${parts[0]}`;
 }
 
+function buildRangeKey(range) {
+  if (!range || !range.startDate || !range.startTime || !range.endDate || !range.endTime) {
+    return '';
+  }
+  return `${range.startDate}T${range.startTime}|${range.endDate}T${range.endTime}`;
+}
+
+function rangesOverlap(rangeA, rangeB) {
+  if (!rangeA || !rangeB) return false;
+  const startA = `${rangeA.startDate}T${rangeA.startTime}`;
+  const endA = `${rangeA.endDate}T${rangeA.endTime}`;
+  const startB = `${rangeB.startDate}T${rangeB.startTime}`;
+  const endB = `${rangeB.endDate}T${rangeB.endTime}`;
+  return startA < endB && endA > startB;
+}
+
 function validateDateTimeSearch(values, israelNow = getIsraelNowParts()) {
   const errors = {};
 
@@ -119,11 +135,28 @@ function VehicleSearchPage({ userEmail, authToken, onLogout }) {
   // מצב תוצאות חיפוש משותף לשתי השיטות
   const [results, setResults] = useState([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [isRefreshingResults, setIsRefreshingResults] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [hasSearched, setHasSearched] = useState(false);
   const [selectedVehicleForReservation, setSelectedVehicleForReservation] = useState(null);
 
+  // חיווי הצלחה/התנגשות לאחר שריון + רשימת רכבים ששוריינו ב-PENDING_COMPLETION לטווח הנוכחי בסשן
+  const [reservationBanner, setReservationBanner] = useState(null);
+  const [sessionReserved, setSessionReserved] = useState({ rangeKey: '', ids: [] });
+
   const comboboxRef = useRef(null);
+  const reservationBannerRef = useRef(null);
+  const searchRequestIdRef = useRef(0);
+  const sessionReservedRef = useRef(sessionReserved);
+
+  useEffect(() => {
+    sessionReservedRef.current = sessionReserved;
+  }, [sessionReserved]);
+
+  useEffect(() => {
+    if (!reservationBanner) return;
+    reservationBannerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [reservationBanner]);
 
   const categoryNameById = useMemo(() => {
     const map = new Map();
@@ -225,6 +258,8 @@ function VehicleSearchPage({ userEmail, authToken, onLogout }) {
     setSelectedVehicleForReservation(null);
     setLastSearchedQuery('');
     setLastSearchedRange(null);
+    setReservationBanner(null);
+    setSessionReserved({ rangeKey: '', ids: [] });
   };
 
   const clearDateTimeFieldError = (fieldName) => {
@@ -235,6 +270,48 @@ function VehicleSearchPage({ userEmail, authToken, onLogout }) {
       return next;
     });
   };
+
+  const syncDateTimeResultsFromServer = useCallback(
+    async (range, extraExcludedIds = []) => {
+      if (!range) return;
+
+      const targetRangeKey = buildRangeKey(range);
+      const requestId = searchRequestIdRef.current + 1;
+      searchRequestIdRef.current = requestId;
+      setIsRefreshingResults(true);
+
+      try {
+        const startIso = buildIsraelDateTimeString(range.startDate, range.startTime);
+        const endIso = buildIsraelDateTimeString(range.endDate, range.endTime);
+        const serverVehicles = await searchVehiclesByDateTime(authToken, startIso, endIso);
+
+        if (searchRequestIdRef.current !== requestId) {
+          return;
+        }
+
+        const currentReserved = sessionReservedRef.current;
+        const excludedSet = new Set([
+          ...(currentReserved.rangeKey === targetRangeKey ? currentReserved.ids : []),
+          ...extraExcludedIds,
+        ]);
+
+        setResults(serverVehicles.filter((item) => !excludedSet.has(item.id)));
+      } catch (err) {
+        if (err.status === 401) {
+          onLogout();
+          return;
+        }
+        if (searchRequestIdRef.current === requestId) {
+          setSearchError(err.message || 'שגיאה ברענון רשימת הרכבים מהשרת');
+        }
+      } finally {
+        if (searchRequestIdRef.current === requestId) {
+          setIsRefreshingResults(false);
+        }
+      }
+    },
+    [authToken, onLogout]
+  );
 
   const handleDateTimeSubmit = async (event) => {
     event.preventDefault();
@@ -249,26 +326,50 @@ function VehicleSearchPage({ userEmail, authToken, onLogout }) {
       return;
     }
 
+    const nextRange = { startDate, startTime, endDate, endTime };
+    const nextRangeKey = buildRangeKey(nextRange);
+    const shouldKeepSessionExclusions = sessionReservedRef.current.rangeKey === nextRangeKey;
+    if (!shouldKeepSessionExclusions) {
+      setSessionReserved({ rangeKey: nextRangeKey, ids: [] });
+    }
+
+    const requestId = searchRequestIdRef.current + 1;
+    searchRequestIdRef.current = requestId;
+
     setDateTimeErrors({});
     setSearchError('');
+    setReservationBanner(null);
     setIsSearching(true);
 
     try {
       const startIso = buildIsraelDateTimeString(startDate, startTime);
       const endIso = buildIsraelDateTimeString(endDate, endTime);
       const vehicles = await searchVehiclesByDateTime(authToken, startIso, endIso);
-      setResults(vehicles);
-      setLastSearchedRange({ startDate, startTime, endDate, endTime });
+
+      if (searchRequestIdRef.current !== requestId) {
+        return;
+      }
+
+      const excludedSet = shouldKeepSessionExclusions
+        ? new Set(sessionReservedRef.current.ids)
+        : new Set();
+
+      setResults(vehicles.filter((item) => !excludedSet.has(item.id)));
+      setLastSearchedRange(nextRange);
       setHasSearched(true);
     } catch (err) {
       if (err.status === 401) {
         onLogout();
         return;
       }
-      setSearchError(err.message || 'אירעה שגיאה בעת חיפוש הרכבים');
-      setHasSearched(false);
+      if (searchRequestIdRef.current === requestId) {
+        setSearchError(err.message || 'אירעה שגיאה בעת חיפוש הרכבים');
+        setHasSearched(false);
+      }
     } finally {
-      setIsSearching(false);
+      if (searchRequestIdRef.current === requestId) {
+        setIsSearching(false);
+      }
     }
   };
 
@@ -284,6 +385,8 @@ function VehicleSearchPage({ userEmail, authToken, onLogout }) {
     setHasSearched(false);
     setLastSearchedRange(null);
     setSelectedVehicleForReservation(null);
+    setReservationBanner(null);
+    setSessionReserved({ rangeKey: '', ids: [] });
   };
 
   const runManufacturerSearch = async (rawTerm) => {
@@ -340,7 +443,84 @@ function VehicleSearchPage({ userEmail, authToken, onLogout }) {
     setLastSearchedQuery('');
     setIsDropdownOpen(false);
     setSelectedVehicleForReservation(null);
+    setReservationBanner(null);
   };
+
+  const handleReservationSuccess = useCallback(
+    ({
+      vehicle,
+      reservation,
+      startDate: resStartDate,
+      startTime: resStartTime,
+      endDate: resEndDate,
+      endTime: resEndTime,
+      pickupBranchName,
+      returnBranchName,
+    }) => {
+      const reservedRange = {
+        startDate: resStartDate,
+        startTime: resStartTime,
+        endDate: resEndDate,
+        endTime: resEndTime,
+      };
+      const rangeDisplay = `${formatDateDisplay(resStartDate)} ${resStartTime} – ${formatDateDisplay(
+        resEndDate
+      )} ${resEndTime}`;
+      const idSuffix = reservation?.id ? ` · מזהה שריון: ${reservation.id}` : '';
+      const statusLabel = reservation?.status || 'PENDING_COMPLETION';
+
+      setReservationBanner({
+        type: 'success',
+        title: `בקשת השריון עבור ${vehicle.make} ${vehicle.model} נשמרה בהצלחה`,
+        detail: `טווח: ${rangeDisplay} · איסוף: ${pickupBranchName} · החזרה: ${returnBranchName} · סטטוס: ${statusLabel}${idSuffix}`,
+      });
+
+      if (searchMode === SEARCH_MODES.DATETIME && lastSearchedRange) {
+        if (rangesOverlap(lastSearchedRange, reservedRange)) {
+          const activeRangeKey = buildRangeKey(lastSearchedRange);
+          setSessionReserved((prev) => {
+            const baseIds = prev.rangeKey === activeRangeKey ? prev.ids : [];
+            if (baseIds.includes(vehicle.id)) return prev;
+            const nextState = { rangeKey: activeRangeKey, ids: [...baseIds, vehicle.id] };
+            sessionReservedRef.current = nextState;
+            return nextState;
+          });
+          setResults((prev) => prev.filter((item) => item.id !== vehicle.id));
+          syncDateTimeResultsFromServer(lastSearchedRange, [vehicle.id]);
+        } else {
+          syncDateTimeResultsFromServer(lastSearchedRange);
+        }
+      }
+    },
+    [lastSearchedRange, searchMode, syncDateTimeResultsFromServer]
+  );
+
+  const handleReservationConflict = useCallback(
+    ({ vehicle, startDate: resStartDate, startTime: resStartTime, endDate: resEndDate, endTime: resEndTime }) => {
+      const conflictRange = {
+        startDate: resStartDate,
+        startTime: resStartTime,
+        endDate: resEndDate,
+        endTime: resEndTime,
+      };
+
+      setReservationBanner({
+        type: 'warning',
+        title: `הרכב ${vehicle.make} ${vehicle.model} כבר נתפס בטווח התאריכים שנבחר`,
+        detail: 'רשימת הרכבים הזמינים מעודכנת אוטומטית מהשרת כדי שתוכל לבחור רכב חלופי.',
+      });
+
+      if (searchMode === SEARCH_MODES.DATETIME && lastSearchedRange) {
+        if (rangesOverlap(lastSearchedRange, conflictRange)) {
+          setResults((prev) => prev.filter((item) => item.id !== vehicle.id));
+          syncDateTimeResultsFromServer(lastSearchedRange, [vehicle.id]);
+        } else {
+          syncDateTimeResultsFromServer(lastSearchedRange);
+        }
+      }
+    },
+    [lastSearchedRange, searchMode, syncDateTimeResultsFromServer]
+  );
 
   const hasDateTimeValue = Boolean(startDate || startTime || endDate || endTime || hasSearched);
 
@@ -431,6 +611,7 @@ function VehicleSearchPage({ userEmail, authToken, onLogout }) {
                             const nextStartDate = e.target.value;
                             setStartDate(nextStartDate);
                             clearDateTimeFieldError('startDate');
+                            setSessionReserved({ rangeKey: '', ids: [] });
                             if (!endDate || endDate < nextStartDate) {
                               setEndDate(nextStartDate);
                               clearDateTimeFieldError('endDate');
@@ -459,6 +640,7 @@ function VehicleSearchPage({ userEmail, authToken, onLogout }) {
                           onChange={(e) => {
                             setStartTime(e.target.value);
                             clearDateTimeFieldError('startTime');
+                            setSessionReserved({ rangeKey: '', ids: [] });
                           }}
                           disabled={isSearching}
                         />
@@ -489,6 +671,7 @@ function VehicleSearchPage({ userEmail, authToken, onLogout }) {
                           onChange={(e) => {
                             setEndDate(e.target.value);
                             clearDateTimeFieldError('endDate');
+                            setSessionReserved({ rangeKey: '', ids: [] });
                           }}
                           disabled={isSearching}
                         />
@@ -513,6 +696,7 @@ function VehicleSearchPage({ userEmail, authToken, onLogout }) {
                           onChange={(e) => {
                             setEndTime(e.target.value);
                             clearDateTimeFieldError('endTime');
+                            setSessionReserved({ rangeKey: '', ids: [] });
                           }}
                           disabled={isSearching}
                         />
@@ -703,20 +887,43 @@ function VehicleSearchPage({ userEmail, authToken, onLogout }) {
           </div>
         )}
 
+        {reservationBanner && (
+          <div
+            ref={reservationBannerRef}
+            role={reservationBanner.type === 'success' ? 'status' : 'alert'}
+            className={`alert reservation-banner ${
+              reservationBanner.type === 'success' ? 'alert--success' : 'alert--warning'
+            }`}
+          >
+            <div>
+              <strong>{reservationBanner.title}</strong>
+              <p className="reservation-banner__detail">{reservationBanner.detail}</p>
+            </div>
+          </div>
+        )}
+
         <section className="surface-card" aria-label="תוצאות חיפוש רכבים" aria-live="polite">
           <div className="vehicles-toolbar">
             <h2 className="surface-card__title vehicles-toolbar__title">תוצאות החיפוש</h2>
-            {hasSearched && !isSearching && (
-              <span className="vehicles-count">
-                {searchMode === SEARCH_MODES.DATETIME && lastSearchedRange
-                  ? `${formatVehicleCount(results.length)} (${formatDateDisplay(
-                      lastSearchedRange.startDate
-                    )} ${lastSearchedRange.startTime} – ${formatDateDisplay(
-                      lastSearchedRange.endDate
-                    )} ${lastSearchedRange.endTime})`
-                  : `${formatVehicleCount(results.length)} עבור "${lastSearchedQuery}"`}
-              </span>
-            )}
+            <div className="vehicle-results-toolbar-meta">
+              {isRefreshingResults && (
+                <span className="vehicles-refresh-indicator">
+                  <span className="spinner" aria-hidden="true" />
+                  מעדכן זמינות...
+                </span>
+              )}
+              {hasSearched && !isSearching && (
+                <span className="vehicles-count">
+                  {searchMode === SEARCH_MODES.DATETIME && lastSearchedRange
+                    ? `${formatVehicleCount(results.length)} (${formatDateDisplay(
+                        lastSearchedRange.startDate
+                      )} ${lastSearchedRange.startTime} – ${formatDateDisplay(
+                        lastSearchedRange.endDate
+                      )} ${lastSearchedRange.endTime})`
+                    : `${formatVehicleCount(results.length)} עבור "${lastSearchedQuery}"`}
+                </span>
+              )}
+            </div>
           </div>
 
           {isSearching ? (
@@ -821,9 +1028,14 @@ function VehicleSearchPage({ userEmail, authToken, onLogout }) {
         <ReservationRequestModal
           vehicle={selectedVehicleForReservation}
           categoryName={categoryNameById.get(selectedVehicleForReservation.category_id)}
+          initialDateRange={
+            searchMode === SEARCH_MODES.DATETIME ? lastSearchedRange : null
+          }
           authToken={authToken}
           onLogout={onLogout}
           onClose={() => setSelectedVehicleForReservation(null)}
+          onReservationSuccess={handleReservationSuccess}
+          onReservationConflict={handleReservationConflict}
         />
       )}
     </div>
