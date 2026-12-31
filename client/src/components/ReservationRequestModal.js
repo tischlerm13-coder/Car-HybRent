@@ -104,7 +104,16 @@ export function validateReservationForm(values, availableBranches, israelNow = g
  * חלונית בקשת שריון רכב המחוברת ל-GET /api/branches,
  * POST /api/reservations/check-availability ו-POST /api/reservations.
  */
-function ReservationRequestModal({ vehicle, categoryName, authToken, onLogout, onClose }) {
+function ReservationRequestModal({
+  vehicle,
+  categoryName,
+  initialDateRange = null,
+  authToken,
+  onLogout,
+  onClose,
+  onReservationSuccess,
+  onReservationConflict,
+}) {
   const israelToday = getIsraelNowParts().dateStr;
 
   const [branches, setBranches] = useState([]);
@@ -112,12 +121,12 @@ function ReservationRequestModal({ vehicle, categoryName, authToken, onLogout, o
   const [branchesError, setBranchesError] = useState('');
 
   const [pickupBranchId, setPickupBranchId] = useState('');
-  const [pickupDate, setPickupDate] = useState('');
-  const [pickupTime, setPickupTime] = useState('');
+  const [pickupDate, setPickupDate] = useState(initialDateRange?.startDate || '');
+  const [pickupTime, setPickupTime] = useState(initialDateRange?.startTime || '');
   const [returnBranchId, setReturnBranchId] = useState('');
   const [hasCustomReturnBranch, setHasCustomReturnBranch] = useState(false);
-  const [returnDate, setReturnDate] = useState('');
-  const [returnTime, setReturnTime] = useState('');
+  const [returnDate, setReturnDate] = useState(initialDateRange?.endDate || '');
+  const [returnTime, setReturnTime] = useState(initialDateRange?.endTime || '');
 
   const [fieldErrors, setFieldErrors] = useState({});
   const [formSummaryError, setFormSummaryError] = useState('');
@@ -249,9 +258,41 @@ function ReservationRequestModal({ vehicle, categoryName, authToken, onLogout, o
     try {
       const result = await checkVehicleAvailability(authToken, buildApiPayload());
       setAvailabilityResult(result);
+
+      if (!result.is_available && result.reason_code === 'RESERVATION_CONFLICT') {
+        const conflictMsg =
+          'הרכב כבר נתפס בטווח התאריכים והשעות שנבחר. רשימת הרכבים הזמינים מתעדכנת כעת כדי שתוכל לבחור רכב חלופי.';
+        setAvailabilityError(conflictMsg);
+        if (onReservationConflict) {
+          onReservationConflict({
+            vehicle,
+            startDate: pickupDate,
+            startTime: pickupTime,
+            endDate: returnDate,
+            endTime: returnTime,
+            message: result.message || conflictMsg,
+          });
+        }
+      }
     } catch (err) {
       if (err.status === 401) {
         onLogout();
+        return;
+      }
+      if (err.status === 409) {
+        const conflictMsg =
+          'הרכב כבר נתפס בטווח התאריכים והשעות שנבחר. רשימת הרכבים הזמינים מתעדכנת כעת כדי שתוכל לבחור רכב חלופי.';
+        setAvailabilityError(err.message ? `${conflictMsg} (${err.message})` : conflictMsg);
+        if (onReservationConflict) {
+          onReservationConflict({
+            vehicle,
+            startDate: pickupDate,
+            startTime: pickupTime,
+            endDate: returnDate,
+            endTime: returnTime,
+            message: err.message || conflictMsg,
+          });
+        }
         return;
       }
       setAvailabilityError(err.message || 'אירעה שגיאה בבדיקת זמינות הרכב');
@@ -275,13 +316,49 @@ function ReservationRequestModal({ vehicle, categoryName, authToken, onLogout, o
 
     try {
       const data = await createReservationRequest(authToken, buildApiPayload());
-      setCreatedReservation(data.reservation || {});
-      setCreatedMessage(
-        data.message || 'הבקשה לשריון הרכב נשמרה בהצלחה. השלמת תהליך ההזמנה עדיין בפיתוח.'
-      );
+      const reservationObj = data.reservation || {};
+      const messageText =
+        data.message || 'הבקשה לשריון הרכב נשמרה בהצלחה. השלמת תהליך ההזמנה עדיין בפיתוח.';
+
+      setCreatedReservation(reservationObj);
+      setCreatedMessage(messageText);
+
+      if (onReservationSuccess) {
+        const currentPickupBranch = branches.find((b) => b.id === pickupBranchId);
+        const currentReturnBranch = branches.find((b) => b.id === returnBranchId);
+        onReservationSuccess({
+          vehicle,
+          reservation: reservationObj,
+          message: messageText,
+          startDate: pickupDate,
+          startTime: pickupTime,
+          endDate: returnDate,
+          endTime: returnTime,
+          pickupBranchName: currentPickupBranch ? currentPickupBranch.name : pickupBranchId,
+          returnBranchName: currentReturnBranch ? currentReturnBranch.name : returnBranchId,
+        });
+      }
     } catch (err) {
       if (err.status === 401) {
         onLogout();
+        return;
+      }
+      if (err.status === 409) {
+        // איפוס בדיקת הזמינות כדי למנוע לחיצה חוזרת על רכב שכבר נתפס במקביל
+        setAvailabilityResult(null);
+        const conflictMsg =
+          'הרכב כבר נתפס בטווח התאריכים והשעות שנבחר. רשימת הרכבים הזמינים מתעדכנת כעת כדי שתוכל לבחור רכב חלופי.';
+        setSubmitError(err.message ? `${conflictMsg} (${err.message})` : conflictMsg);
+        if (onReservationConflict) {
+          onReservationConflict({
+            vehicle,
+            startDate: pickupDate,
+            startTime: pickupTime,
+            endDate: returnDate,
+            endTime: returnTime,
+            message: err.message || conflictMsg,
+          });
+        }
         return;
       }
       setSubmitError(err.message || 'שמירת בקשת השריון נכשלה');
@@ -354,8 +431,13 @@ function ReservationRequestModal({ vehicle, categoryName, authToken, onLogout, o
               <div>
                 <strong>{createdMessage}</strong>
                 <p style={{ margin: '6px 0 0', fontSize: '0.88rem' }}>
-                  סטטוס בקשה: {createdReservation.status || 'PENDING_COMPLETION'} (בקשה ראשונית — הרכב טרם ננעל או הוזמן סופית).
+                  סטטוס בקשה: {createdReservation.status || 'PENDING_COMPLETION'} (בקשה ראשונית — הרכב הוסר מרשימת החיפוש לטווח זה בסשן הנוכחי).
                 </p>
+                {createdReservation.id && (
+                  <p style={{ margin: '6px 0 0', fontSize: '0.85rem' }}>
+                    מזהה שריון: <code dir="ltr">{createdReservation.id}</code>
+                  </p>
+                )}
                 <p style={{ margin: '6px 0 0', fontSize: '0.88rem' }}>
                   איסוף: {pickupBranchObj ? pickupBranchObj.name : pickupBranchId} ({pickupDate} {pickupTime}) · החזרה: {returnBranchObj ? returnBranchObj.name : returnBranchId} ({returnDate} {returnTime})
                 </p>
@@ -413,14 +495,16 @@ function ReservationRequestModal({ vehicle, categoryName, authToken, onLogout, o
               </div>
             )}
 
-            {availabilityResult && !availabilityResult.is_available && (
-              <div className="alert alert--error" role="alert" style={{ marginBottom: 16 }}>
-                <div>
-                  <strong>הרכב אינו זמין לשריון</strong>
-                  <p style={{ margin: '4px 0 0' }}>{availabilityResult.message}</p>
+            {availabilityResult &&
+              !availabilityResult.is_available &&
+              availabilityResult.reason_code !== 'RESERVATION_CONFLICT' && (
+                <div className="alert alert--error" role="alert" style={{ marginBottom: 16 }}>
+                  <div>
+                    <strong>הרכב אינו זמין לשריון</strong>
+                    <p style={{ margin: '4px 0 0' }}>{availabilityResult.message}</p>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
             {availabilityResult && availabilityResult.is_available && (
               <div className="alert alert--success" role="status" style={{ marginBottom: 16 }}>
