@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import PricingBreakdownPanel, { formatMoneyIls } from './PricingBreakdownPanel';
 import {
   buildIsraelDateTimeString,
   checkVehicleAvailability,
+  confirmReservationTerms,
   createReservationRequest,
+  fetchPriceBreakdown,
   getActiveBranches,
 } from '../services/reservationService';
 
@@ -135,12 +138,26 @@ function ReservationRequestModal({
   const [availabilityResult, setAvailabilityResult] = useState(null);
   const [availabilityError, setAvailabilityError] = useState('');
 
+  const [priceBreakdown, setPriceBreakdown] = useState(null);
+  const [isLoadingPrice, setIsLoadingPrice] = useState(false);
+  const [priceError, setPriceError] = useState('');
+
   const [isSubmittingReservation, setIsSubmittingReservation] = useState(false);
   const [submitError, setSubmitError] = useState('');
   const [createdReservation, setCreatedReservation] = useState(null);
   const [createdMessage, setCreatedMessage] = useState('');
 
-  const isBusy = isLoadingBranches || isCheckingAvailability || isSubmittingReservation;
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [isConfirmingTerms, setIsConfirmingTerms] = useState(false);
+  const [termsError, setTermsError] = useState('');
+  const [termsConfirmed, setTermsConfirmed] = useState(false);
+
+  const isBusy =
+    isLoadingBranches ||
+    isCheckingAvailability ||
+    isLoadingPrice ||
+    isSubmittingReservation ||
+    isConfirmingTerms;
 
   const loadBranches = useCallback(async () => {
     setIsLoadingBranches(true);
@@ -165,7 +182,12 @@ function ReservationRequestModal({
 
   useEffect(() => {
     const handleKeyDown = (event) => {
-      if (event.key === 'Escape' && !isCheckingAvailability && !isSubmittingReservation) {
+      if (
+        event.key === 'Escape' &&
+        !isCheckingAvailability &&
+        !isSubmittingReservation &&
+        !isConfirmingTerms
+      ) {
         onClose();
       }
     };
@@ -174,7 +196,7 @@ function ReservationRequestModal({
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [isCheckingAvailability, isSubmittingReservation, onClose]);
+  }, [isCheckingAvailability, isSubmittingReservation, isConfirmingTerms, onClose]);
 
   if (!vehicle) return null;
 
@@ -189,6 +211,8 @@ function ReservationRequestModal({
     if (formSummaryError) setFormSummaryError('');
     if (availabilityResult) setAvailabilityResult(null);
     if (availabilityError) setAvailabilityError('');
+    if (priceBreakdown) setPriceBreakdown(null);
+    if (priceError) setPriceError('');
     if (submitError) setSubmitError('');
   };
 
@@ -226,6 +250,32 @@ function ReservationRequestModal({
     end_datetime: buildIsraelDateTimeString(returnDate, returnTime),
   });
 
+  const loadPriceBreakdown = async () => {
+    if (!vehicle || !pickupDate || !pickupTime || !returnDate || !returnTime) {
+      return;
+    }
+
+    setIsLoadingPrice(true);
+    setPriceError('');
+    try {
+      const breakdown = await fetchPriceBreakdown(authToken, {
+        vehicleId: vehicle.id,
+        startDatetime: buildIsraelDateTimeString(pickupDate, pickupTime),
+        endDatetime: buildIsraelDateTimeString(returnDate, returnTime),
+      });
+      setPriceBreakdown(breakdown);
+    } catch (err) {
+      if (err.status === 401) {
+        onLogout();
+        return;
+      }
+      setPriceBreakdown(null);
+      setPriceError(err.message || 'לא ניתן לחשב את פירוט המחיר כעת');
+    } finally {
+      setIsLoadingPrice(false);
+    }
+  };
+
   const handleCheckAvailability = async (event) => {
     event.preventDefault();
     if (isBusy || createdReservation) return;
@@ -245,12 +295,16 @@ function ReservationRequestModal({
       setFormSummaryError('יש לתקן את השדות המסומנים לפני בדיקת הזמינות.');
       setAvailabilityResult(null);
       setAvailabilityError('');
+      setPriceBreakdown(null);
+      setPriceError('');
       return;
     }
 
     setFieldErrors({});
     setFormSummaryError('');
     setAvailabilityError('');
+    setPriceBreakdown(null);
+    setPriceError('');
     setSubmitError('');
     setAvailabilityResult(null);
     setIsCheckingAvailability(true);
@@ -259,7 +313,9 @@ function ReservationRequestModal({
       const result = await checkVehicleAvailability(authToken, buildApiPayload());
       setAvailabilityResult(result);
 
-      if (!result.is_available && result.reason_code === 'RESERVATION_CONFLICT') {
+      if (result.is_available) {
+        await loadPriceBreakdown();
+      } else if (result.reason_code === 'RESERVATION_CONFLICT') {
         const conflictMsg =
           'הרכב כבר נתפס בטווח התאריכים והשעות שנבחר. רשימת הרכבים הזמינים מתעדכנת כעת כדי שתוכל לבחור רכב חלופי.';
         setAvailabilityError(conflictMsg);
@@ -346,6 +402,7 @@ function ReservationRequestModal({
       if (err.status === 409) {
         // איפוס בדיקת הזמינות כדי למנוע לחיצה חוזרת על רכב שכבר נתפס במקביל
         setAvailabilityResult(null);
+        setPriceBreakdown(null);
         const conflictMsg =
           'הרכב כבר נתפס בטווח התאריכים והשעות שנבחר. רשימת הרכבים הזמינים מתעדכנת כעת כדי שתוכל לבחור רכב חלופי.';
         setSubmitError(err.message ? `${conflictMsg} (${err.message})` : conflictMsg);
@@ -367,6 +424,36 @@ function ReservationRequestModal({
     }
   };
 
+  const handleConfirmTerms = async () => {
+    if (isConfirmingTerms || termsConfirmed || !createdReservation?.id) {
+      return;
+    }
+
+    if (!termsAccepted) {
+      setTermsError('יש לסמן אישור של פירוט המחיר ותנאי התמחור לפני ההמשך.');
+      return;
+    }
+
+    setIsConfirmingTerms(true);
+    setTermsError('');
+
+    try {
+      const data = await confirmReservationTerms(authToken, createdReservation.id, true);
+      if (data.reservation) {
+        setCreatedReservation(data.reservation);
+      }
+      setTermsConfirmed(true);
+    } catch (err) {
+      if (err.status === 401) {
+        onLogout();
+        return;
+      }
+      setTermsError(err.message || 'אישור תנאי התמחור נכשל');
+    } finally {
+      setIsConfirmingTerms(false);
+    }
+  };
+
   const pickupBranchObj = branches.find((b) => b.id === pickupBranchId);
   const returnBranchObj = branches.find((b) => b.id === returnBranchId);
 
@@ -375,7 +462,7 @@ function ReservationRequestModal({
       className="reservation-modal-backdrop"
       role="presentation"
       onClick={() => {
-        if (!isCheckingAvailability && !isSubmittingReservation) onClose();
+        if (!isCheckingAvailability && !isSubmittingReservation && !isConfirmingTerms) onClose();
       }}
     >
       <div
@@ -398,7 +485,7 @@ function ReservationRequestModal({
             type="button"
             className="btn btn-ghost reservation-modal__close"
             onClick={onClose}
-            disabled={isCheckingAvailability || isSubmittingReservation}
+            disabled={isCheckingAvailability || isSubmittingReservation || isConfirmingTerms}
             aria-label="סגור טופס שריון וחזור לרשימה"
           >
             ✕
@@ -444,8 +531,80 @@ function ReservationRequestModal({
               </div>
             </div>
 
-            <div className="reservation-modal__actions reservation-modal__actions--form">
-              <button type="button" className="btn btn-primary" onClick={onClose}>
+            <PricingBreakdownPanel
+              breakdown={priceBreakdown || createdReservation.pricing_breakdown}
+              isLoading={isLoadingPrice}
+              error={priceError}
+              onRetry={loadPriceBreakdown}
+            />
+
+            {termsConfirmed ? (
+              <div className="alert alert--success" role="status" style={{ marginTop: 14, marginBottom: 16 }}>
+                <div>
+                  <strong>תנאי התמחור אושרו בהצלחה!</strong>
+                  <p style={{ margin: '4px 0 0', fontSize: '0.88rem' }}>
+                    סה&quot;כ מאושר משוער:{' '}
+                    {formatMoneyIls(
+                      createdReservation.estimated_total ?? priceBreakdown?.total_amount
+                    )}
+                    {createdReservation.terms_accepted_at && (
+                      <>
+                        {' '}
+                        · אושר בתאריך{' '}
+                        {new Date(createdReservation.terms_accepted_at).toLocaleString('he-IL')}
+                      </>
+                    )}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="pricing-terms-box">
+                <label className="pricing-terms-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={termsAccepted}
+                    onChange={(e) => {
+                      setTermsAccepted(e.target.checked);
+                      if (termsError) setTermsError('');
+                    }}
+                    disabled={isConfirmingTerms || !createdReservation.id}
+                  />
+                  <span>קראתי ואני מאשר/ת את פירוט המחיר ותנאי התמחור</span>
+                </label>
+
+                {termsError && (
+                  <div className="alert alert--error" role="alert" style={{ marginTop: 10, marginBottom: 0 }}>
+                    <span>{termsError}</span>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="reservation-modal__actions reservation-modal__actions--form" style={{ marginTop: 14 }}>
+              {!termsConfirmed && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleConfirmTerms}
+                  disabled={!termsAccepted || isConfirmingTerms || !createdReservation.id}
+                >
+                  {isConfirmingTerms ? (
+                    <>
+                      <span className="spinner" aria-hidden="true" />
+                      מאשר תנאים...
+                    </>
+                  ) : (
+                    'אישור תנאים והמשך'
+                  )}
+                </button>
+              )}
+
+              <button
+                type="button"
+                className={termsConfirmed ? 'btn btn-primary' : 'btn btn-secondary'}
+                onClick={onClose}
+                disabled={isConfirmingTerms}
+              >
                 חזרה לרשימת הרכבים
               </button>
             </div>
@@ -507,14 +666,25 @@ function ReservationRequestModal({
               )}
 
             {availabilityResult && availabilityResult.is_available && (
-              <div className="alert alert--success" role="status" style={{ marginBottom: 16 }}>
-                <div>
-                  <strong>{availabilityResult.message}</strong>
-                  <p style={{ margin: '4px 0 0', fontSize: '0.88rem' }}>
-                    ניתן לאשר כעת את שמירת בקשת השריון (הבקשה תישמר בסטטוס PENDING_COMPLETION ללא נעילת רכב או חיוב).
-                  </p>
+              <>
+                <div className="alert alert--success" role="status" style={{ marginBottom: 14 }}>
+                  <div>
+                    <strong>{availabilityResult.message}</strong>
+                    <p style={{ margin: '4px 0 0', fontSize: '0.88rem' }}>
+                      עבור אל פירוט המחיר למטה, ולאחר שמירת בקשת השריון תידרש לאשר את תנאי התמחור.
+                    </p>
+                  </div>
                 </div>
-              </div>
+
+                <div style={{ marginBottom: 16 }}>
+                  <PricingBreakdownPanel
+                    breakdown={priceBreakdown}
+                    isLoading={isLoadingPrice}
+                    error={priceError}
+                    onRetry={loadPriceBreakdown}
+                  />
+                </div>
+              </>
             )}
 
             <form className="payment-form" onSubmit={handleCheckAvailability} noValidate>
