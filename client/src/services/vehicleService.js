@@ -179,3 +179,28 @@ export async function searchVehiclesByManufacturer(authToken, manufacturer) {
 
   return Array.isArray(data) ? data : [];
 }
+
+/**
+ * חיפוש רכבים זמינים לפי תאריך ושעת התחלה וסיום של השכירות.
+ */
+export async function searchVehiclesByDateTime(authToken, startDateTime, endDateTime) {
+  if (!authToken) {
+    throw createApiError('נדרשת התחברות לחיפוש רכבים זמינים', 401);
+  }
+
+  const query = new URLSearchParams({
+    start_datetime: String(startDateTime ?? '').trim(),
+    end_datetime: String(endDateTime ?? '').trim(),
+  }).toString();
+
+  const data = await requestJson(
+    `${SERVER_URL}${BASE_PATH}/search-by-datetime?${query}`,
+    {
+      method: 'GET',
+      headers: buildAuthHeaders(authToken),
+    },
+    'אירעה שגיאה בחיפוש רכבים לפי זמן שכירות'
+  );
+
+  return Array.isArray(data) ? data : [];
+}

@@ -11,9 +11,9 @@ JERUSALEM_TIMEZONE_NAME = "Asia/Jerusalem"
 RENTABLE_VEHICLE_STATUSES = ("available",)
 STATION_RENTAL_MODELS = ("station_based", "hybrid")
 NON_BLOCKING_INITIAL_STATUS = "PENDING_COMPLETION"
-# בשלב Task 1 בקשות PENDING_COMPLETION אינן חוסמות זמינות.
-# בעתיד ניתן להוסיף כאן סטטוסים חוסמים (לדוגמה "CONFIRMED", "ACTIVE") בלי לשכתב את השירות.
-BLOCKING_RESERVATION_STATUSES: tuple[str, ...] = ()
+# בטבלת public.reservations הסטטוסים CONFIRMED ו-ACTIVE מייצגים השכרות מאושרות/פעילות שחוסמות זמינות.
+# בקשות ראשוניות בסטטוס PENDING_COMPLETION (וכן CANCELLED / COMPLETED) אינן חוסמות זמינות.
+BLOCKING_RESERVATION_STATUSES: tuple[str, ...] = ("CONFIRMED", "ACTIVE")
 
 VEHICLES_TABLE_NAME = "vehicles"
 BRANCHES_TABLE_NAME = "branches"
