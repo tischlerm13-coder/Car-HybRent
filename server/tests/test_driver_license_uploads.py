@@ -347,6 +347,48 @@ class DriverLicenseUploadsTests(unittest.TestCase):
         )
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()["upload"]["file_size_bytes"], MAX_FILE_SIZE_BYTES)
+        self.assertIn("extraction", resp.json())
+
+    def test_upload_includes_extraction_result_when_ocr_finds_date(self):
+        client, fake_db, _ = self._build_client(current_user={"id": 31, "email": "u@example.com"})
+        expected_extraction = {"status": "FOUND", "expiry_date": "2028-08-15"}
+        jpeg_bytes = b"\xff\xd8\xff\xe0synthetic"
+
+        with patch(
+            "routes.driver_license_uploads.extract_license_expiry_date",
+            return_value=expected_extraction,
+        ) as mock_extract:
+            resp = client.post(
+                "/api/driver-license-uploads",
+                files={"file": ("license.jpg", jpeg_bytes, "image/jpeg")},
+            )
+
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["extraction"], expected_extraction)
+        self.assertEqual(body["upload"]["status"], "pending_review")
+        self.assertEqual(fake_db.rows_by_user_id[31]["status"], "pending_review")
+        mock_extract.assert_called_once_with(jpeg_bytes, "image/jpeg")
+
+    def test_ocr_failure_does_not_fail_upload_and_preserves_pending_review(self):
+        client, fake_db, bucket = self._build_client(current_user={"id": 32, "email": "u@example.com"})
+        pdf_bytes = b"%PDF-1.7\nsynthetic"
+
+        with patch(
+            "routes.driver_license_uploads.extract_license_expiry_date",
+            side_effect=RuntimeError("simulated OCR crash"),
+        ):
+            resp = client.post(
+                "/api/driver-license-uploads",
+                files={"file": ("license.pdf", pdf_bytes, "application/pdf")},
+            )
+
+        self.assertEqual(resp.status_code, 200)
+        body = resp.json()
+        self.assertEqual(body["upload"]["status"], "pending_review")
+        self.assertEqual(body["extraction"], {"status": "UNREADABLE", "expiry_date": None})
+        saved_path = fake_db.rows_by_user_id[32]["storage_path"]
+        self.assertIn(saved_path, bucket.files)
 
 
 if __name__ == "__main__":

@@ -106,6 +106,7 @@ export async function uploadDriverLicense(authToken, file) {
     message: data.message || '',
     replaced: Boolean(data.replaced),
     upload: data.upload || null,
+    extraction: data.extraction || null,
   };
 }
 

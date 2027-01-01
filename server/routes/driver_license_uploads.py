@@ -9,7 +9,14 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from postgrest.exceptions import APIError
+from starlette.concurrency import run_in_threadpool
 from supabase import Client, create_client
+
+from services.driver_license_ocr_service import (
+    ExpirationExtractionStatus,
+    build_extraction_result,
+    extract_license_expiry_date,
+)
 
 try:
     from storage3.utils import StorageException
@@ -381,10 +388,25 @@ def create_driver_license_uploads_router(
                     cleanup_exc,
                 )
 
+        # 8. חילוץ תאריך תפוגה בלבד ב-OCR על הבייטים שכבר בזיכרון (כשל OCR אינו מכשיל את ההעלאה)
+        try:
+            extraction = await run_in_threadpool(
+                extract_license_expiry_date,
+                file_bytes,
+                detected_content_type,
+            )
+        except Exception as exc:
+            logger.warning(
+                "Driver license OCR extraction failed unexpectedly (%s)",
+                type(exc).__name__,
+            )
+            extraction = build_extraction_result(ExpirationExtractionStatus.UNREADABLE)
+
         return {
             "message": "רישיון הנהיגה הוחלף בהצלחה" if replaced else "רישיון הנהיגה הועלה בהצלחה",
             "replaced": replaced,
             "upload": _format_safe_row(saved_row),
+            "extraction": extraction,
         }
 
     @router.get("")
