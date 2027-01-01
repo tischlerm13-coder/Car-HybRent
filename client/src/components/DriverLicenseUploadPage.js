@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import AppHeader from './AppHeader';
+import { verifyDriverLicense } from '../services/driverLicenseService';
 import {
   getDriverLicenseSignedUrl,
   getDriverLicenseUpload,
@@ -14,6 +15,12 @@ const ALLOWED_EXTENSIONS = new Set(['jpg', 'jpeg', 'png', 'pdf']);
 const MIME_ALIASES = {
   'image/jpg': 'image/jpeg',
   'image/pjpeg': 'image/jpeg',
+};
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+const SCENARIO_LABELS = {
+  UPLOADED_CONFIRMED: 'תאריך שחולץ ב-OCR ואושר על ידיך',
+  MANUAL_CONFIRMED: 'תאריך שהוזן או תוקן ידנית',
 };
 
 const STATUS_META = {
@@ -78,6 +85,36 @@ function formatUploadDate(isoValue) {
   }).format(date);
 }
 
+function formatIsoDateForDisplay(isoDate) {
+  if (!isoDate || typeof isoDate !== 'string') return '—';
+  const parts = isoDate.split('-');
+  if (parts.length !== 3) return isoDate;
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+
+function validateExpiryDateInput(rawValue) {
+  const cleaned = typeof rawValue === 'string' ? rawValue.trim() : '';
+  if (!cleaned) {
+    return 'נא להזין את תאריך התפוגה של רישיון הנהיגה.';
+  }
+  if (!ISO_DATE_RE.test(cleaned)) {
+    return 'פורמט התאריך אינו תקין. נא לבחור תאריך תקין בפורמט YYYY-MM-DD.';
+  }
+
+  const [year, month, day] = cleaned.split('-').map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (
+    Number.isNaN(parsed.getTime()) ||
+    parsed.getUTCFullYear() !== year ||
+    parsed.getUTCMonth() !== month - 1 ||
+    parsed.getUTCDate() !== day
+  ) {
+    return 'התאריך שהוזן אינו קיים בלוח השנה.';
+  }
+
+  return null;
+}
+
 function formatContentTypeLabel(contentType) {
   switch (contentType) {
     case 'image/jpeg':
@@ -138,7 +175,39 @@ function DriverLicenseUploadPage({ userEmail, authToken, onLogout }) {
   const [isAuthExpired, setIsAuthExpired] = useState(false);
   const [fallbackSignedLink, setFallbackSignedLink] = useState(null);
 
+  // מצבי חלונית אישור תאריך תפוגה ואימות מול השרת
+  const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
+  const [ocrExtraction, setOcrExtraction] = useState(null);
+  const [extractedExpiryDate, setExtractedExpiryDate] = useState(null);
+  const [confirmedExpiryDate, setConfirmedExpiryDate] = useState('');
+  const [confirmDateError, setConfirmDateError] = useState('');
+  const [confirmSubmitError, setConfirmSubmitError] = useState('');
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [verificationResult, setVerificationResult] = useState(null);
+
   const fileInputRef = useRef(null);
+  const dateInputRef = useRef(null);
+
+  useEffect(() => {
+    if (!isConfirmModalOpen) return undefined;
+
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape' && !isVerifying) {
+        setIsConfirmModalOpen(false);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isConfirmModalOpen, isVerifying]);
+
+  useEffect(() => {
+    if (isConfirmModalOpen && dateInputRef.current) {
+      dateInputRef.current.focus();
+    }
+  }, [isConfirmModalOpen]);
 
   // טעינת מטא-דאטה וסטטוס קיימים בעת הכניסה למסך
   useEffect(() => {
@@ -280,11 +349,26 @@ function DriverLicenseUploadPage({ userEmail, authToken, onLogout }) {
 
       clearSelectedFile();
       setIsAuthExpired(false);
+      setVerificationResult(null);
+
+      const extraction = result.extraction || { status: 'UNREADABLE', expiry_date: null };
+      const hasValidExtractedDate =
+        extraction.status === 'FOUND' &&
+        Boolean(extraction.expiry_date) &&
+        validateExpiryDateInput(extraction.expiry_date) === null;
+
+      setOcrExtraction(extraction);
+      setExtractedExpiryDate(hasValidExtractedDate ? extraction.expiry_date : null);
+      setConfirmedExpiryDate(hasValidExtractedDate ? extraction.expiry_date : '');
+      setConfirmDateError('');
+      setConfirmSubmitError('');
+      setIsConfirmModalOpen(true);
+
       setFeedback({
         type: 'success',
         text: result.replaced
-          ? 'רישיון הנהיגה הוחלף בהצלחה והועבר למצב "ממתין לבדיקה".'
-          : 'רישיון הנהיגה הועלה בהצלחה והועבר למצב "ממתין לבדיקה".',
+          ? 'רישיון הנהיגה הוחלף בהצלחה והועבר למצב "ממתין לבדיקה". נא לאשר או להזין את תאריך התפוגה לבדיקת תוקף.'
+          : 'רישיון הנהיגה הועלה בהצלחה והועבר למצב "ממתין לבדיקה". נא לאשר או להזין את תאריך התפוגה לבדיקת תוקף.',
       });
     } catch (err) {
       if (err.status === 401) {
@@ -296,6 +380,90 @@ function DriverLicenseUploadPage({ userEmail, authToken, onLogout }) {
       });
     } finally {
       setIsUploading(false);
+    }
+  };
+
+  const handleOpenManualVerification = () => {
+    setOcrExtraction(null);
+    setExtractedExpiryDate(null);
+    setConfirmedExpiryDate('');
+    setConfirmDateError('');
+    setConfirmSubmitError('');
+    setIsConfirmModalOpen(true);
+  };
+
+  const handleCloseConfirmModal = () => {
+    if (isVerifying) return;
+    setIsConfirmModalOpen(false);
+  };
+
+  const handleReuploadFromModal = () => {
+    if (isVerifying) return;
+    setIsConfirmModalOpen(false);
+    setConfirmDateError('');
+    setConfirmSubmitError('');
+    if (fileInputRef.current) {
+      fileInputRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      fileInputRef.current.click();
+    }
+  };
+
+  const handleConfirmExpiryDateChange = (event) => {
+    setConfirmedExpiryDate(event.target.value);
+    if (confirmDateError) {
+      setConfirmDateError('');
+    }
+    if (confirmSubmitError) {
+      setConfirmSubmitError('');
+    }
+  };
+
+  const handleVerifyConfirmedDate = async (event) => {
+    event.preventDefault();
+    if (isVerifying) return;
+
+    const cleanedDate = confirmedExpiryDate.trim();
+    const validationError = validateExpiryDateInput(cleanedDate);
+    if (validationError) {
+      setConfirmDateError(validationError);
+      return;
+    }
+
+    const scenario =
+      extractedExpiryDate && cleanedDate === extractedExpiryDate
+        ? 'UPLOADED_CONFIRMED'
+        : 'MANUAL_CONFIRMED';
+
+    setIsVerifying(true);
+    setConfirmDateError('');
+    setConfirmSubmitError('');
+
+    try {
+      const data = await verifyDriverLicense(authToken, scenario, cleanedDate);
+      const isValidShape = data.status === 'VALID' && data.can_proceed === true;
+      const isExpiredShape = data.status === 'EXPIRED' && data.can_proceed === false;
+
+      if (!isValidShape && !isExpiredShape) {
+        setConfirmSubmitError('התקבלה תשובה לא עקבית מהשרת. לא ניתן לאמת את תוקף הרישיון.');
+        return;
+      }
+
+      setIsAuthExpired(false);
+      setVerificationResult(data);
+      setIsConfirmModalOpen(false);
+    } catch (err) {
+      if (err.status === 401) {
+        setIsAuthExpired(true);
+        setIsConfirmModalOpen(false);
+        setFeedback({
+          type: 'error',
+          text: err.message || 'פג תוקף ההתחברות. נא להתחבר מחדש.',
+        });
+        return;
+      }
+      setConfirmSubmitError(err.message || 'אירעה שגיאה בבדיקת תאריך התפוגה מול השרת.');
+    } finally {
+      setIsVerifying(false);
     }
   };
 
@@ -490,6 +658,16 @@ function DriverLicenseUploadPage({ userEmail, authToken, onLogout }) {
                         </>
                       )}
                     </button>
+
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={handleOpenManualVerification}
+                      disabled={isUploading || isVerifying}
+                    >
+                      אימות תאריך תפוגה
+                    </button>
+
                     <span className="license-summary__ttl-note">
                       הקישור נפתח בלשונית חדשה ותקף לזמן קצר מטעמי אבטחה.
                     </span>
@@ -521,6 +699,58 @@ function DriverLicenseUploadPage({ userEmail, authToken, onLogout }) {
                 </div>
               )}
             </section>
+
+            {/* תוצאת בדיקת תוקף תאריך התפוגה (נפרדת מאישור מנהלי למסמך) */}
+            {verificationResult && (
+              <section
+                className="surface-card"
+                aria-live="polite"
+                aria-label="תוצאת בדיקת תוקף רישיון הנהיגה"
+              >
+                <div
+                  className={`alert ${
+                    verificationResult.status === 'VALID' ? 'alert--success' : 'alert--warning'
+                  }`}
+                  role={verificationResult.status === 'VALID' ? 'status' : 'alert'}
+                  style={{ marginBottom: 16 }}
+                >
+                  <div>
+                    <strong>
+                      {verificationResult.status === 'VALID'
+                        ? 'תאריך התפוגה של רישיון הנהיגה בתוקף'
+                        : 'רישיון הנהיגה פג תוקף'}
+                    </strong>
+                    {verificationResult.message && (
+                      <p style={{ margin: '6px 0 0' }}>{verificationResult.message}</p>
+                    )}
+                  </div>
+                </div>
+
+                <dl className="license-result-meta">
+                  <div className="license-result-meta__row">
+                    <dt>תוצאת בדיקת תאריך</dt>
+                    <dd>{verificationResult.status}</dd>
+                  </div>
+                  <div className="license-result-meta__row">
+                    <dt>תאריך תפוגה שנבדק</dt>
+                    <dd dir="ltr">{formatIsoDateForDisplay(verificationResult.expiry_date)}</dd>
+                  </div>
+                  <div className="license-result-meta__row">
+                    <dt>מקור התאריך</dt>
+                    <dd>{SCENARIO_LABELS[verificationResult.scenario] || verificationResult.scenario}</dd>
+                  </div>
+                  <div className="license-result-meta__row">
+                    <dt>סטטוס אישור מנהלי למסמך</dt>
+                    <dd>
+                      {(STATUS_META[verificationResult.document_status] ||
+                        STATUS_META[uploadRecord && uploadRecord.status] || {
+                          label: verificationResult.document_status || 'ממתין לבדיקה',
+                        }).label}
+                    </dd>
+                  </div>
+                </dl>
+              </section>
+            )}
 
             {/* טופס העלאה / החלפת קובץ */}
             <section className="surface-card" aria-labelledby="upload-form-heading">
@@ -655,6 +885,144 @@ function DriverLicenseUploadPage({ userEmail, authToken, onLogout }) {
           </>
         )}
       </main>
+
+      {isConfirmModalOpen && (
+        <div
+          className="license-modal-backdrop"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              handleCloseConfirmModal();
+            }
+          }}
+        >
+          <div
+            className="license-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="licenseConfirmModalTitle"
+          >
+            <div className="license-modal__header">
+              <div>
+                <h2 id="licenseConfirmModalTitle" className="license-modal__title">
+                  {extractedExpiryDate
+                    ? 'אישור תאריך תפוגת רישיון הנהיגה'
+                    : 'הזנת תאריך תפוגת רישיון הנהיגה'}
+                </h2>
+                <p className="license-modal__subtitle">
+                  {extractedExpiryDate
+                    ? 'אנא בדקו שהתאריך שחולץ תואם לרישיון הנהיגה שלכם, או תקנו אותו ידנית לפני בדיקת התוקף.'
+                    : 'הזינו את תאריך התפוגה המופיע ברישיון הנהיגה לצורך בדיקת תוקף.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-ghost license-modal__close"
+                onClick={handleCloseConfirmModal}
+                disabled={isVerifying}
+                aria-label="סגירת חלונית אישור התאריך"
+              >
+                ×
+              </button>
+            </div>
+
+            {extractedExpiryDate ? (
+              <div className="license-modal__detected">
+                <span className="license-modal__detected-label">תאריך שזוהה מהקובץ (OCR):</span>
+                <span className="license-modal__detected-value" dir="ltr">
+                  {formatIsoDateForDisplay(extractedExpiryDate)}
+                </span>
+              </div>
+            ) : ocrExtraction && ocrExtraction.status === 'UNREADABLE' ? (
+              <div className="alert alert--warning" role="status" style={{ marginBottom: 14 }}>
+                <span>
+                  לא ניתן היה לקרוא את הקובץ בצורה ברורה באמצעות זיהוי טקסט אוטומטי. ניתן להזין את תאריך התפוגה ידנית או להעלות קובץ ברור יותר מחדש.
+                </span>
+              </div>
+            ) : ocrExtraction && ocrExtraction.status === 'NOT_FOUND' ? (
+              <div className="alert alert--warning" role="status" style={{ marginBottom: 14 }}>
+                <span>
+                  לא הצלחנו לזהות בוודאות את תאריך התפוגה מהקובץ שהועלה. ניתן להזין את התאריך ידנית או להעלות קובץ ברור יותר מחדש.
+                </span>
+              </div>
+            ) : null}
+
+            <form onSubmit={handleVerifyConfirmedDate} noValidate>
+              <div className="form-field">
+                <label htmlFor="confirmed-expiry-date" className="form-field__label">
+                  תאריך תפוגה
+                </label>
+                <input
+                  ref={dateInputRef}
+                  id="confirmed-expiry-date"
+                  type="date"
+                  dir="ltr"
+                  value={confirmedExpiryDate}
+                  onChange={handleConfirmExpiryDateChange}
+                  disabled={isVerifying}
+                  className={`form-field__input form-field__input--ltr${
+                    confirmDateError ? ' form-field__input--error' : ''
+                  }`}
+                  aria-invalid={Boolean(confirmDateError)}
+                  aria-describedby={confirmDateError ? 'confirmed-expiry-date-error' : undefined}
+                />
+                {confirmDateError && (
+                  <p id="confirmed-expiry-date-error" role="alert" className="form-field__error">
+                    {confirmDateError}
+                  </p>
+                )}
+                {extractedExpiryDate &&
+                  confirmedExpiryDate &&
+                  confirmedExpiryDate !== extractedExpiryDate && (
+                    <p className="form-field__hint">
+                      התאריך שונה מהערך שחולץ ב-OCR וייבדק כהזנה/תיקון ידני.
+                    </p>
+                  )}
+              </div>
+
+              {confirmSubmitError && (
+                <div className="alert alert--error" role="alert" style={{ marginTop: 12, marginBottom: 0 }}>
+                  <span>{confirmSubmitError}</span>
+                </div>
+              )}
+
+              <p className="license-modal__note">
+                שימו לב: אישור התאריך נועד לבדיקת תוקף בלבד ואינו מהווה אישור מנהלי למסמך. הרישיון שהועלה יישאר במצב &quot;ממתין לבדיקה&quot; עד לאישור מנהלי.
+              </p>
+
+              <div className="license-modal__actions">
+                <button type="submit" className="btn btn-primary" disabled={isVerifying}>
+                  {isVerifying ? (
+                    <>
+                      <span className="spinner" aria-hidden="true" />
+                      <span>בודק תוקף...</span>
+                    </>
+                  ) : (
+                    'אישור ובדיקת תוקף'
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={handleReuploadFromModal}
+                  disabled={isVerifying}
+                >
+                  העלאת קובץ מחדש
+                </button>
+
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={handleCloseConfirmModal}
+                  disabled={isVerifying}
+                >
+                  סגירה
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

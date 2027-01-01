@@ -141,7 +141,11 @@ class FakeTable:
 
 class FakeSupabase:
     def __init__(self, fail_notifications=False):
-        self.tables = {"driver_licenses": [], "notifications": []}
+        self.tables = {
+            "driver_licenses": [],
+            "driver_license_uploads": [],
+            "notifications": [],
+        }
         self.fail_notifications = fail_notifications
 
     def table(self, name):
@@ -325,6 +329,84 @@ class TestEligibilityAndNotifications(unittest.TestCase):
         self.assertEqual(after_expired["unread_count"], 0)
         self.assertFalse(self.sb.tables["notifications"][0]["is_active"])
         self.assertTrue(self.sb.tables["notifications"][0]["is_read"])
+
+    def test_pending_review_uploaded_license_does_not_grant_eligibility_or_notification(self):
+        dl_router = create_driver_licenses_router(self.sb, lambda: None)
+        notif_router = create_notifications_router(self.sb, lambda: None)
+        verify_fn = dl_router.routes[0].endpoint
+        get_notifs_fn = notif_router.routes[0].endpoint
+
+        self.sb.table("driver_license_uploads").insert(
+            {"user_id": self.u1["id"], "status": "pending_review"}
+        ).execute()
+
+        for scenario in (LicenseScenario.UPLOADED_CONFIRMED, LicenseScenario.MANUAL_CONFIRMED):
+            with self.subTest(scenario=scenario):
+                res = verify_fn(
+                    DriverLicenseVerifyRequest(scenario=scenario, expiry_date="2030-08-15"),
+                    current_user=self.u1,
+                )
+                self.assertEqual(res["status"], "VALID")
+                self.assertTrue(res["can_proceed"])
+                self.assertEqual(res["document_status"], "pending_review")
+
+        assessment = evaluate_initial_rental_eligibility(self.sb, self.u1["id"])
+        self.assertFalse(assessment["is_eligible"])
+        self.assertFalse(assessment["became_eligible"])
+        self.assertEqual(
+            assessment["criteria_evaluated"],
+            ["driver_license_expiration", "driver_license_document_approval"],
+        )
+        self.assertEqual(get_notifs_fn(current_user=self.u1)["unread_count"], 0)
+        self.assertEqual(self.sb.tables["driver_license_uploads"][0]["status"], "pending_review")
+
+    def test_uploaded_license_becomes_eligible_only_after_admin_approval(self):
+        dl_router = create_driver_licenses_router(self.sb, lambda: None)
+        notif_router = create_notifications_router(self.sb, lambda: None)
+        verify_fn = dl_router.routes[0].endpoint
+        get_notifs_fn = notif_router.routes[0].endpoint
+
+        self.sb.table("driver_license_uploads").insert(
+            {"user_id": self.u1["id"], "status": "pending_review"}
+        ).execute()
+        verify_fn(
+            DriverLicenseVerifyRequest(
+                scenario=LicenseScenario.UPLOADED_CONFIRMED,
+                expiry_date="2030-08-15",
+            ),
+            current_user=self.u1,
+        )
+        self.assertEqual(get_notifs_fn(current_user=self.u1)["unread_count"], 0)
+
+        # אישור מנהלי נפרד למסמך
+        self.sb.table("driver_license_uploads").update({"status": "approved"}).eq(
+            "user_id", self.u1["id"]
+        ).execute()
+        assessment = evaluate_initial_rental_eligibility(self.sb, self.u1["id"])
+        self.assertTrue(assessment["is_eligible"])
+
+    def test_pending_uploaded_check_deactivates_previous_demo_eligibility_notification(self):
+        dl_router = create_driver_licenses_router(self.sb, lambda: None)
+        notif_router = create_notifications_router(self.sb, lambda: None)
+        verify_fn = dl_router.routes[0].endpoint
+        get_notifs_fn = notif_router.routes[0].endpoint
+
+        verify_fn(DriverLicenseVerifyRequest(scenario=LicenseScenario.VALID_SAMPLE), current_user=self.u1)
+        self.assertEqual(get_notifs_fn(current_user=self.u1)["unread_count"], 1)
+
+        self.sb.table("driver_license_uploads").insert(
+            {"user_id": self.u1["id"], "status": "pending_review"}
+        ).execute()
+        verify_fn(
+            DriverLicenseVerifyRequest(
+                scenario=LicenseScenario.UPLOADED_CONFIRMED,
+                expiry_date="2030-08-15",
+            ),
+            current_user=self.u1,
+        )
+        self.assertEqual(get_notifs_fn(current_user=self.u1)["unread_count"], 0)
+        self.assertEqual(get_notifs_fn(current_user=self.u1)["notifications"], [])
+        self.assertFalse(self.sb.tables["notifications"][0]["is_active"])
 
 
 if __name__ == "__main__":

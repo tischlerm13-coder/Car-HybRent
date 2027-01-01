@@ -11,6 +11,19 @@ ISO_DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 class LicenseScenario(str, Enum):
     VALID_SAMPLE = "VALID_SAMPLE"
     EXPIRED_SAMPLE = "EXPIRED_SAMPLE"
+    UPLOADED_CONFIRMED = "UPLOADED_CONFIRMED"
+    MANUAL_CONFIRMED = "MANUAL_CONFIRMED"
+
+
+DEMO_LICENSE_SCENARIOS = frozenset({
+    LicenseScenario.VALID_SAMPLE,
+    LicenseScenario.EXPIRED_SAMPLE,
+})
+
+UPLOADED_LICENSE_SCENARIOS = frozenset({
+    LicenseScenario.UPLOADED_CONFIRMED,
+    LicenseScenario.MANUAL_CONFIRMED,
+})
 
 
 class LicenseStatus(str, Enum):
@@ -73,7 +86,11 @@ def resolve_scenario_expiry_date(scenario: LicenseScenario, today: Optional[date
     raise ValueError("תרחיש בדיקה לא נתמך")
 
 
-def evaluate_license_expiration(expiry_date: Any, today: Optional[date] = None) -> Dict[str, Any]:
+def evaluate_license_expiration(
+    expiry_date: Any,
+    today: Optional[date] = None,
+    is_demo: bool = True,
+) -> Dict[str, Any]:
     """
     בודק את תוקף תאריך התפוגה של רישיון הנהיגה:
     - expiry_date < today => EXPIRED
@@ -84,16 +101,26 @@ def evaluate_license_expiration(expiry_date: Any, today: Optional[date] = None) 
     reference_date = today if today is not None else get_jerusalem_today()
 
     if parsed_expiry < reference_date:
+        message = (
+            "רישיון הנהיגה פג תוקף. בדיקה זו בודקת תאריך תפוגה במצב הדגמה בלבד ואינה מאמתת את אמיתות הרישיון."
+            if is_demo
+            else "תאריך התפוגה שאישרת חלף (רישיון פג תוקף). לתשומת לבך: בדיקת תוקף התאריך נפרדת מאישור מנהלי למסמך שהועלה."
+        )
         return {
             "status": LicenseStatus.EXPIRED.value,
-            "message": "רישיון הנהיגה פג תוקף. בדיקה זו בודקת תאריך תפוגה במצב הדגמה בלבד ואינה מאמתת את אמיתות הרישיון.",
+            "message": message,
             "can_proceed": False,
             "expiry_date": parsed_expiry,
         }
 
+    message = (
+        "תאריך התפוגה של רישיון הנהיגה בתוקף. בדיקה זו בודקת תאריך תפוגה במצב הדגמה בלבד ואינה מאמתת את אמיתות הרישיון."
+        if is_demo
+        else "תאריך התפוגה שאישרת בתוקף. לתשומת לבך: אישור התאריך אינו מהווה אישור מנהלי למסמך, והרישיון יישאר במצב ממתין לבדיקה עד לאישור מנהלי."
+    )
     return {
         "status": LicenseStatus.VALID.value,
-        "message": "תאריך התפוגה של רישיון הנהיגה בתוקף. בדיקה זו בודקת תאריך תפוגה במצב הדגמה בלבד ואינה מאמתת את אמיתות הרישיון.",
+        "message": message,
         "can_proceed": True,
         "expiry_date": parsed_expiry,
     }

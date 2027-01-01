@@ -16,11 +16,17 @@ function createApiError(message, status) {
 
 /**
  * שליחת בקשת בדיקת תוקף רישיון נהיגה לשרת FastAPI באמצעות Bearer Token.
- * שולח אך ורק את מזהה התרחיש (`VALID_SAMPLE` או `EXPIRED_SAMPLE`).
+ * בתרחישי הדגמה (`VALID_SAMPLE` / `EXPIRED_SAMPLE`) נשלח מזהה התרחיש בלבד.
+ * בתרחישי רישיון שהועלה (`UPLOADED_CONFIRMED` / `MANUAL_CONFIRMED`) נשלח גם `expiry_date`.
  */
-export async function verifyDriverLicense(authToken, scenario) {
+export async function verifyDriverLicense(authToken, scenario, expiryDate = null) {
   if (!authToken) {
     throw createApiError('נדרשת התחברות לצורך בדיקת רישיון נהיגה', 401);
+  }
+
+  const payload = { scenario };
+  if (expiryDate !== null && expiryDate !== undefined) {
+    payload.expiry_date = expiryDate;
   }
 
   const response = await fetch(`${SERVER_URL}/api/driver-licenses/verify`, {
@@ -29,7 +35,7 @@ export async function verifyDriverLicense(authToken, scenario) {
       Authorization: `Bearer ${authToken}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ scenario }),
+    body: JSON.stringify(payload),
   });
 
   const data = await parseJsonSafe(response);
